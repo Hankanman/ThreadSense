@@ -1,29 +1,41 @@
-"""Neighbor-feed HTTP fetch: size cap and error handling. No real network."""
+"""Neighbor-feed HTTP fetch: size cap, redirects, link cap, bounded state. No real network."""
 import json
 from types import SimpleNamespace
 
 from homeassistant.core import HomeAssistant
 
 from custom_components.threadsense import coordinator as coordinator_module
-from custom_components.threadsense.coordinator import MAX_FEED_BYTES, ThreadSenseCoordinator
+from custom_components.threadsense.coordinator import (MAX_FEED_BYTES, MAX_FEED_LINKS,
+                                                       ThreadSenseCoordinator)
 
-FEED = [{"ObserverId": "node-1", "NeighborTable": [
-    {"ExtAddress": "aa", "LastRssi": -60, "AverageRssi": -61, "LQI": 3, "Age": 2}]}]
+
+def _feed(n_links=1, prefix="aa"):
+    return [{"ObserverId": "node-1", "NeighborTable": [
+        {"ExtAddress": f"{prefix}{i}", "LastRssi": -60, "AverageRssi": -61, "LQI": 3, "Age": 2}
+        for i in range(n_links)]}]
 
 
 class _FakeContent:
-    def __init__(self, body: bytes):
-        self._body = body
-        self.requested = None
+    """Streams the body in small chunks, like a real network response."""
 
-    async def read(self, n=-1):
-        self.requested = n
-        return self._body if n < 0 else self._body[:n]
+    def __init__(self, body: bytes, chunk: int):
+        self._body = body
+        self._chunk = chunk
+        self.bytes_read = 0
+
+    async def iter_chunked(self, n):
+        step = min(n, self._chunk)
+        for start in range(0, len(self._body), step):
+            piece = self._body[start:start + step]
+            self.bytes_read += len(piece)
+            yield piece
 
 
 class _FakeResponse:
-    def __init__(self, body: bytes):
-        self.content = _FakeContent(body)
+    def __init__(self, body: bytes, status=200, chunk=7):
+        self.status = status
+        self.request_info = SimpleNamespace(real_url="http://feed.local/feed.json")
+        self.content = _FakeContent(body, chunk)
 
     def raise_for_status(self):
         return None
@@ -35,10 +47,18 @@ class _FakeResponse:
         return False
 
 
-def _feed_coordinator(tmp_path, monkeypatch, body: bytes):
-    response = _FakeResponse(body)
-    session = SimpleNamespace(get=lambda url, timeout=None: response)
-    monkeypatch.setattr(coordinator_module, "async_get_clientsession", lambda hass: session)
+def _feed_coordinator(tmp_path, monkeypatch, responses):
+    """``responses``: one body (bytes) / response, or a list served in order."""
+    queue = list(responses) if isinstance(responses, list) else [responses]
+    calls = []
+
+    def get(url, timeout=None, allow_redirects=True):
+        calls.append(allow_redirects)
+        item = queue.pop(0) if len(queue) > 1 else queue[0]
+        return item if isinstance(item, _FakeResponse) else _FakeResponse(item)
+
+    monkeypatch.setattr(coordinator_module, "async_get_clientsession",
+                        lambda hass: SimpleNamespace(get=get))
     entry = SimpleNamespace(entry_id="entry1", title="ThreadSense",
                             data={"source": "thread_neighbor_feed",
                                   "diagnostics_url": "http://feed.local/feed.json",
@@ -46,23 +66,31 @@ def _feed_coordinator(tmp_path, monkeypatch, body: bytes):
                             options={}, async_on_unload=lambda _cb: None)
     coordinator = ThreadSenseCoordinator(HomeAssistant(str(tmp_path)), entry)
     coordinator._models_loaded = True
-    return coordinator, response
+    return coordinator, calls
 
 
-async def test_normal_feed_is_parsed(tmp_path, monkeypatch):
-    coordinator, response = _feed_coordinator(tmp_path, monkeypatch, json.dumps(FEED).encode())
+async def test_feed_split_across_many_chunks_is_read_whole(tmp_path, monkeypatch):
+    body = json.dumps(_feed(3)).encode()
+    coordinator, calls = _feed_coordinator(tmp_path, monkeypatch, _FakeResponse(body, chunk=5))
     data = await coordinator._async_update_data()
     assert data["status"] == "measured"
-    assert response.content.requested == MAX_FEED_BYTES + 1
+    assert len(data["links"]) == 3
+    assert calls == [False]  # redirects are never followed
 
 
-async def test_oversized_feed_is_rejected_without_parsing(tmp_path, monkeypatch):
-    body = b" " * (MAX_FEED_BYTES + 10)
-    coordinator, _ = _feed_coordinator(tmp_path, monkeypatch, body)
+async def test_oversized_feed_stops_reading_at_the_cap(tmp_path, monkeypatch):
+    response = _FakeResponse(b" " * (MAX_FEED_BYTES * 3), chunk=64 * 1024)
+    coordinator, _ = _feed_coordinator(tmp_path, monkeypatch, response)
     data = await coordinator._async_update_data()
     assert data["status"] == "source_unavailable"
     assert "exceeds" in data["diagnostic"]
-    assert data["rooms"] == {}
+    assert response.content.bytes_read <= MAX_FEED_BYTES + 64 * 1024
+
+
+async def test_redirect_is_not_followed(tmp_path, monkeypatch):
+    coordinator, _ = _feed_coordinator(tmp_path, monkeypatch, _FakeResponse(b"", status=302))
+    data = await coordinator._async_update_data()
+    assert data["status"] == "source_unavailable"
 
 
 async def test_invalid_json_and_bad_encoding_report_unavailable(tmp_path, monkeypatch):
@@ -70,3 +98,22 @@ async def test_invalid_json_and_bad_encoding_report_unavailable(tmp_path, monkey
         coordinator, _ = _feed_coordinator(tmp_path, monkeypatch, body)
         data = await coordinator._async_update_data()
         assert data["status"] == "source_unavailable", body
+
+
+async def test_feed_with_too_many_links_is_refused(tmp_path, monkeypatch):
+    body = json.dumps(_feed(MAX_FEED_LINKS + 1)).encode()
+    coordinator, _ = _feed_coordinator(tmp_path, monkeypatch, body)
+    data = await coordinator._async_update_data()
+    assert data["status"] == "source_unavailable"
+    assert coordinator.processor.tracked_links == 0
+
+
+async def test_churning_link_ids_do_not_grow_state_without_bound(tmp_path, monkeypatch):
+    # Every poll invents brand-new neighbor ids.
+    bodies = [json.dumps(_feed(20, prefix=f"p{poll}-")).encode() for poll in range(30)]
+    coordinator, _ = _feed_coordinator(tmp_path, monkeypatch, bodies)
+    for _ in range(30):
+        await coordinator._async_update_data()
+    # Only links still inside the miss grace period are kept (LINK_MISS_LIMIT polls).
+    assert coordinator.processor.tracked_links <= 20 * coordinator_module.LINK_MISS_LIMIT
+    assert len(coordinator.links) <= 20 * coordinator_module.LINK_MISS_LIMIT
