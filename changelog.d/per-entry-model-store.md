@@ -1,1 +1,0 @@
-- Fixed multiple config entries overwriting each other's room models: each entry now persists to its own `.storage/threadsense_room_models.<entry_id>` store, and the store is deleted when the entry is removed. On first start an entry adopts the old shared `threadsense_room_models` store once, so existing calibrations survive the upgrade.
