@@ -24,11 +24,16 @@ SKIP = {"README.md", ".gitkeep"}
 
 
 def fragment_paths(directory: Path) -> list[Path]:
-    """Fragment files, oldest name first (names carry no meaning beyond uniqueness)."""
+    """Fragment files, oldest name first (names carry no meaning beyond uniqueness).
+
+    Symlinks are skipped, so a fragment cannot pull another file's contents
+    into the published changelog.
+    """
     if not directory.is_dir():
         return []
     return sorted(p for p in directory.iterdir()
-                  if p.is_file() and p.suffix == ".md" and p.name not in SKIP)
+                  if p.is_file() and not p.is_symlink()
+                  and p.suffix == ".md" and p.name not in SKIP)
 
 
 def fragment_entry(text: str) -> str:

@@ -54,6 +54,18 @@ def test_missing_unreleased_section_is_created(tmp_path):
         "# Changelog\n\n## Unreleased\n\n- New.\n\n## 0.5.0\n\n- Released.\n")
 
 
+def test_symlinked_fragment_is_skipped(tmp_path):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("token=abc\n", encoding="utf-8")
+    log, frag_dir = _setup(tmp_path, {"ok.md": "- Fine.\n"})
+    (frag_dir / "evil.md").symlink_to(secret)
+
+    tool.assemble(log, frag_dir)
+
+    text = log.read_text(encoding="utf-8")
+    assert "- Fine." in text and "token" not in text
+
+
 def test_dry_run_changes_nothing(tmp_path, capsys):
     log, frag_dir = _setup(tmp_path, {"a.md": "- New.\n"})
     tool.assemble(log, frag_dir, dry_run=True)
