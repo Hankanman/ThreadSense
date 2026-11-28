@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed room baselines sliding downward over time (`room-presence-v3`). Drift tracking admitted only samples at or below the baseline median, so the rolling median ratcheted down and empty-room noise was increasingly labelled occupied (in a synthetic 2,000-sample empty run: median 0.48 → 0.34, 12.5% false occupied). The admission band is now symmetric (|z| ≤ 0.5): the median stays put on an empty room and slow drift is followed both ways, while occupied-like rises outside the band are still never learned. Stored baselines load unchanged.
 - Added `tools/otbr_neighbor_feed.py`, a stdlib-only exporter that converts `ot-ctl neighbor table` output into the `thread_neighbor_feed` JSON contract and can serve it over HTTP. Neighbor addresses are pseudonymized on the host before export. It also merges best-effort `ot-ctl router table` link-quality/path-cost metrics into matching rows, which the feed parser now carries into sample metadata. Run one instance per Thread observer for multi-room coverage.
 - Added `docs/OTBR_RPI.md` (RPi OTBR setup, Docker variant, systemd unit example) and `tools/threadsense-otbr-feed.service`.
 - Fixed config-entry setup failing with `NameError: resolve_link_room` so simulator and neighbor-feed updates produce per-room states again.

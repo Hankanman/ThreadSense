@@ -65,6 +65,47 @@ def test_drift_track_never_learns_anomalous_values():
     assert list(m._baseline) == before
 
 
+def _empty_room_model(rng):
+    m = RoomPresenceModel(room_id="r")
+    m.request_capture("empty")
+    for _ in range(m.min_baseline):
+        m.update(0.5 + rng.gauss(0, 0.1), eligible=True)
+    return m
+
+
+def test_drift_track_does_not_ratchet_baseline_down_on_empty_room():
+    # Synthetic, deterministic empty-room noise around a fixed level.
+    import random
+    from statistics import median
+
+    rng = random.Random(3)
+    m = _empty_room_model(rng)
+    captured = median(m._baseline)
+    occupied = 0
+    for _ in range(2000):
+        out = m.update(0.5 + rng.gauss(0, 0.1), eligible=True)
+        occupied += out["label"] == "occupied"
+    # A one-sided band let the median slide from ~0.48 to ~0.34 here and
+    # labelled 12.5% of empty samples occupied.
+    assert abs(median(m._baseline) - captured) < 0.03
+    assert occupied / 2000 < 0.05
+
+
+def test_drift_track_follows_slow_drift_in_both_directions():
+    from statistics import median
+
+    for step in (0.0005, -0.0005):
+        m = RoomPresenceModel(room_id="r", min_baseline=5)
+        m.request_capture("empty")
+        for _ in range(5):
+            m.update(0.5, eligible=True)
+        level = 0.5
+        for _ in range(200):
+            level += step
+            m.update(level, eligible=True)
+        assert abs(median(m._baseline) - level) < 0.05
+
+
 def test_reset_returns_to_learning():
     m = RoomPresenceModel(room_id="r", min_baseline=3)
     m.request_capture("empty")
