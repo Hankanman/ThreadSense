@@ -12,6 +12,9 @@
 - Room ids matching Home Assistant area names or area ids now place the generated entities into that area automatically (best effort, house-agnostic).
 - Added configurable scan interval (2–3600 s) and editable feed URL/link-room mapping in options; option changes reload the entry.
 - `demo_room` entities keep their legacy unique IDs so existing installations are not orphaned; new rooms get per-room unique IDs.
+- Fixed area assignment using the correct `entity_registry.async_get_entity_id` lookup (previous code called a non-existent signature).
+- Fixed HTTP 500 when opening the entry's options flow: modern Home Assistant owns `OptionsFlow.config_entry` as a read-only property, so the custom constructor assignment was removed.
+- Added `docs/SETUP.md` with the complete install, feed-contract, room-mapping and verification walkthrough; bumped version to 0.2.1.
 
 - Constrained the product architecture to diagnostics from the existing Thread network; no added or relocated sensing hardware.
 - Reworked deployment and calibration guidance for capability discovery, area mapping, user-declared empty baselines, and explicit unsupported states.

@@ -23,10 +23,11 @@ _LINK_ROOMS_HINT = (
 )
 
 _FEED_URL_HINT = (
-    "HTTP(S) endpoint returning a JSON array (or {'nodes': [...]}) of "
-    "neighbor-diagnostics nodes with NeighborTable rows "
-    "(ExtAddress, LastRssi/AverageRssi, LQI, Age). No data is invented; "
-    "feeds without measured values report insufficient_thread_diagnostics."
+    "HTTP(S) endpoint returning a JSON array of neighbor-diagnostics nodes "
+    "(or an object with a 'nodes' array). Each node needs an observer id and "
+    "NeighborTable rows with real fields like LastRssi, AverageRssi, LQI, Age. "
+    "No data is invented; feeds without measured values report "
+    "insufficient_thread_diagnostics."
 )
 
 
@@ -74,13 +75,12 @@ class ThreadSenseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(config_entry):
-        return ThreadSenseOptionsFlow(config_entry)
+        # Modern HA sets ``handler``/``hass`` itself; ``config_entry`` is a
+        # read-only property resolved from them, so no constructor args.
+        return ThreadSenseOptionsFlow()
 
 
 class ThreadSenseOptionsFlow(config_entries.OptionsFlow):
-    def __init__(self, config_entry):
-        self.config_entry = config_entry
-
     def _value(self, key, default=None):
         return (self.config_entry.options.get(key)
                 or self.config_entry.data.get(key) or default)

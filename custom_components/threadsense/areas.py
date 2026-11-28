@@ -43,12 +43,13 @@ while entities are being added.
                 area_id = matching_area_id(hass, room_id)
                 if area_id is None:
                     continue
-                entry = ent_reg.async_get(domain, platform, unique_id)
-                if entry is None:
+                entity_id = ent_reg.async_get_entity_id(domain, platform, unique_id)
+                if entity_id is None:
                     still_pending.append((unique_id, room_id))
                     continue
+                entry = ent_reg.async_get(entity_id)
                 if entry.area_id != area_id:
-                    ent_reg.async_update_entity(entry.entity_id, area_id=area_id)
+                    ent_reg.async_update_entity(entity_id, area_id=area_id)
             pending = still_pending
             if not pending:
                 return

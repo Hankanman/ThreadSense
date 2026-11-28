@@ -1,0 +1,84 @@
+# ThreadSense setup guide
+
+Complete walkthrough from zero to room-wise sensing. For update/rollback/uninstall see [MAINTENANCE.md](MAINTENANCE.md).
+
+## 1. Install the files
+
+1. Stop or note that Home Assistant will be restarted.
+2. Copy the **entire** folder `custom_components/threadsense` from this repository into `<ha_config>/custom_components/threadsense`. The folder must contain `manifest.json`, `config_flow.py`, `__init__.py`, `const.py`, `coordinator.py`, `sensor.py`, `binary_sensor.py`, `diagnostics.py`, `areas.py`, `strings.json`, `translations/`, `core/` and `collectors/`. Do not copy only single files — a partial copy causes `Invalid handler specified` or HTTP 500 errors.
+3. Delete any `__pycache__` folders inside it.
+4. Restart Home Assistant completely (not only "Reload custom integrations").
+
+Verify: **Settings → Devices & services** shows *ThreadSense RF Shadow Sensing* version **0.2.1**.
+
+## 2. Add the integration
+
+**Settings → Devices & services → Add integration → ThreadSense**. The form offers:
+
+| Field | Meaning |
+| --- | --- |
+| Name | Display name of the config entry |
+| Data source | `simulator` (synthetic), `thread_neighbor_feed` (real Thread diagnostics via JSON endpoint), `thread_diagnostic_preview` (diagnostics only, reports `source_unavailable`) |
+| Simulator scenario | Only for `simulator`: `empty`, `static_presence`, `movement`, `interference`, `drift` |
+| Diagnostics feed URL | Required for `thread_neighbor_feed` (http(s)://…) |
+| Link to room mapping | Optional, one `link_id = room_id` per line |
+| Scan interval | Polling period in seconds (2–3600, default 5) |
+
+All fields can be changed later via the entry's **Configure** options page; changes reload the entry automatically.
+
+## 3. Feed contract for real Thread data
+
+`thread_neighbor_feed` polls the configured URL and expects JSON in one of these shapes:
+
+```json
+[
+  {
+    "ObserverId": "thread-node-1",
+    "NeighborTable": [
+      {"ExtAddress": "0011223344556677", "LastRssi": -64, "AverageRssi": -70,
+       "LQI": 180, "Age": 3, "FrameErrorRate": 0.02}
+    ]
+  }
+]
+```
+
+- `{"nodes": [...]}` wrapper and `neighbors` as alias for `NeighborTable` are also accepted.
+- Observer id falls back through `ObserverId` → `observer_id` → `id` → `name` → `observer`.
+- Rows are the Matter Thread Network Diagnostics neighbor fields; rows without measured RSSI/LQI are skipped, rows older than ~120 s get a `stale` flag.
+- Link ids are derived as `<observer>:<sha256(ExtAddress)[:12]>` — opaque, stable, privacy-preserving.
+- No measurements → `insufficient_thread_diagnostics`; endpoint down/invalid → `source_unavailable`. Nothing is ever synthesized.
+
+The feed must be produced by your existing Thread stack (OTBR, Matter controller diagnostics export, or a small bridge you operate). ThreadSense itself does not open OTBR or Matter connections.
+
+## 4. Room-wise setup
+
+1. Create the rooms you want in Home Assistant (**Settings → Areas**) — e.g. `living_room`, `kitchen`.
+2. In the link mapping, assign feed link ids to those room ids:
+
+   ```
+   thread-node-1:a1b2c3d4e5f6 = living_room
+   thread-node-1:778899aabbcc = kitchen
+   ```
+
+   Link ids are visible in **Download diagnostics** (`link_room_mapping`) and in entity attributes; with the simulator the link id is `sim-link-1`.
+3. If a `room_id` equals an HA area name or area id, the generated entities are placed into that area automatically.
+4. Each room gets two entities: `<room> score` (sensor, 0–100 %) and `<room> experimental motion` (binary sensor). Unmapped links report under `unassigned`.
+
+## 5. Verify
+
+- Entities exist per room and show attributes `room`, `label`, `confidence`, `basis: unvalidated heuristic`, `simulated`, `source_status`.
+- Simulator mode: values move with the chosen scenario and carry `simulated: true`.
+- Feed mode with a reachable endpoint: `source_status: measured`; without data the entities stay `unknown`/`unavailable` — that is the designed honest state.
+- **Download diagnostics** on the entry returns a redacted payload (no signal values, no URLs with credentials).
+
+## 6. Troubleshooting
+
+| Symptom | Cause / fix |
+| --- | --- |
+| `Invalid handler specified` or HTTP 500 on the config flow | Incomplete/stale copy in `custom_components/threadsense` or old `__pycache__`. Re-copy the whole folder, delete `__pycache__`, full restart. Check version shows 0.2.1. |
+| Entities `unavailable` | Expected for `thread_diagnostic_preview` (`source_unavailable`) and rooms without links. |
+| Feed entities `unknown` | Feed reachable but no measured rows → `insufficient_thread_diagnostics`; check the URL payload shape. |
+| Room entities not in an HA area | Room id must match the area name (normalized) or area id exactly; assignment is best-effort. |
+| Options changes seem ignored | Options reload the entry automatically; check **Settings → Devices & services → ThreadSense** for a reload error. |
+
+If the config flow still fails after a clean reinstall, copy the traceback from **Settings → System → Logs**.

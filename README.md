@@ -41,6 +41,7 @@ Python 3.11+ is required. Install the test extra and run `pytest`. The integrati
 
 ## Professional project documents
 
+- [Setup guide](docs/SETUP.md)
 - [Deployment checklist](docs/DEPLOYMENT.md)
 - [Calibration lifecycle](docs/CALIBRATION.md)
 - [Testing and acceptance gates](docs/TESTING_AND_ACCEPTANCE.md)
