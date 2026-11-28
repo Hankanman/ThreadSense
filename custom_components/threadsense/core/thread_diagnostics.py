@@ -52,6 +52,9 @@ def parse_neighbor_table(
             "frame_error_rate": _number(row.get("FrameErrorRate")),
             "link_frame_counter": row.get("LinkFrameCounter"),
             "mle_frame_counter": row.get("MleFrameCounter"),
+            "link_quality_in": _number(row.get("LinkQualityIn")),
+            "link_quality_out": _number(row.get("LinkQualityOut")),
+            "path_cost": _number(row.get("PathCost")),
         }
         samples.append(SignalSample(
             source_id=source_id,

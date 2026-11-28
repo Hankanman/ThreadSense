@@ -34,6 +34,7 @@ Entities are created per configured room, never per person.
 - Changing the mapping or the feed URL/scan interval reloads the entry automatically; new rooms appear as new entities. Old entities of removed rooms disappear on reload.
 - Simulator values are synthetic and marked `simulated: true` in attributes. They exercise the pipeline only — they are not validated presence detection.
 - For real Thread data choose the *Thread neighbor feed* source and point *Diagnostics feed URL* at an endpoint exposing the neighbor table JSON described above. This works for any house: rooms come from your own mapping, links are opaque hashed neighbor ids.
+- A ready-made producer ships in the repo: `tools/otbr_neighbor_feed.py` converts `ot-ctl neighbor table` output into the feed contract and can serve it over HTTP (`--serve PORT`). Run it on every Thread host whose neighbor table you want to use as an observer; it pseudonymizes neighbor addresses before they leave the host. One border router alone only provides that router's view — per-room coverage needs several observers (or the Matter diagnostics path, which is not implemented yet).
 
 ## Update
 

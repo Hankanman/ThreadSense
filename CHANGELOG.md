@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added `tools/otbr_neighbor_feed.py`, a stdlib-only exporter that converts `ot-ctl neighbor table` output into the `thread_neighbor_feed` JSON contract and can serve it over HTTP. Neighbor addresses are pseudonymized on the host before export. It also merges best-effort `ot-ctl router table` link-quality/path-cost metrics into matching rows, which the feed parser now carries into sample metadata. Run one instance per Thread observer for multi-room coverage.
+- Added `docs/OTBR_RPI.md` (RPi OTBR setup, Docker variant, systemd unit example) and `tools/threadsense-otbr-feed.service`.
 - Fixed config-entry setup failing with `NameError: resolve_link_room` so simulator and neighbor-feed updates produce per-room states again.
 - Fixed option/config precedence: explicitly cleared feed URL, link mapping, room areas, room configs and auto-baseline now override stale entry data instead of being ignored.
 - Per-room occupancy binary sensors now preserve `unknown` as unavailable instead of reporting `off`.

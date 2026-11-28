@@ -47,11 +47,21 @@ All fields can be changed later via the entry's **Configure** options page; chan
 
 - `{"nodes": [...]}` wrapper and `neighbors` as alias for `NeighborTable` are also accepted.
 - Observer id falls back through `ObserverId` → `observer_id` → `id` → `name` → `observer`.
-- Rows are the Matter Thread Network Diagnostics neighbor fields; rows without measured RSSI/LQI are skipped, rows older than ~120 s get a `stale` flag.
+- Rows are the Matter Thread Network Diagnostics neighbor fields; rows without measured RSSI/LQI are skipped, rows older than ~120 s get a `stale` flag. Optional `LinkQualityIn`/`LinkQualityOut`/`PathCost` fields (as produced by the OTBR exporter) are carried into sample metadata for diagnostics.
 - Link ids are derived as `<observer>:<sha256(ExtAddress)[:12]>` — opaque, stable, privacy-preserving.
 - No measurements → `insufficient_thread_diagnostics`; endpoint down/invalid → `source_unavailable`. Nothing is ever synthesized.
 
 The feed must be produced by your existing Thread stack (OTBR, Matter controller diagnostics export, or a small bridge you operate). ThreadSense itself does not open OTBR or Matter connections.
+
+**Ready-made producer for OTBR/OpenThread hosts:** `tools/otbr_neighbor_feed.py` runs `ot-ctl neighbor table` on the Thread host, pseudonymizes the neighbor addresses and serves the payload over HTTP:
+
+```bash
+# on the OTBR/Thread-router host (or via docker exec into the OTBR container)
+python3 otbr_neighbor_feed.py --observer-id buero-node --serve 8080
+# ThreadSense diagnostics_url: http://<that-host>:8080/feed.json
+```
+
+Run one exporter per Thread observer you want to sense with; the `--observer-id` becomes the left side of every link id for that node. The tool only sees the neighbor table of the node it runs on — a single border router gives one observer view, not per-room coverage by itself. For a Raspberry Pi OTBR setup (native or Docker, systemd) see [OTBR_RPI.md](OTBR_RPI.md).
 
 ## 4. Room-wise setup with your devices
 
