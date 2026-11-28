@@ -10,7 +10,8 @@ It never writes to other integrations, exposes ports, or transfers data off-box.
 | --- | --- | --- |
 | `custom_components/threadsense/` | Integration code (read-only at runtime) | Overwritten on update; keep a copy of the previous version for rollback |
 | `.storage/core.config_entries` | One config entry per ThreadSense setup | Standard HA mechanism; remove via UI, do not edit by hand |
-| `.storage/threadsense_room_models` | Per-room presence-model baselines (versioned, small) | Delete to reset all learned baselines; entry deletion does not remove it automatically — delete manually on uninstall if desired |
+| `.storage/threadsense_room_models.<entry_id>` | Per-room presence-model baselines for one config entry (versioned, small) | Delete to reset that entry's learned baselines; removed automatically when the entry is deleted |
+| `.storage/threadsense_room_models` | Legacy shared store from earlier releases | Read once to seed a new per-entry store, then unused; safe to delete after upgrading |
 | Entity registry / states | Sensors and binary sensors under the ThreadSense device | Removed automatically when the entry is deleted |
 | Diagnostics | Redacted payload only (`signal_values_included: false`) | No raw RF values or secrets are included |
 

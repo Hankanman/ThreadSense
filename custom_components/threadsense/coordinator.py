@@ -37,8 +37,15 @@ FEED_SOURCE = "thread_neighbor_feed"
 MATTER_SOURCE = MATTER_SOURCE_ID
 MATTER_DOMAIN = "matter"
 FEED_TIMEOUT = aiohttp.ClientTimeout(total=10)
-MODEL_STORE_KEY = f"{DOMAIN}_room_models"
+# Earlier releases kept every config entry's models under this one key, so
+# entries overwrote each other. It is now only read once, as a migration source.
+LEGACY_MODEL_STORE_KEY = f"{DOMAIN}_room_models"
 MODEL_STORE_VERSION = 1
+
+
+def model_store_key(entry_id: str) -> str:
+    """Per-entry storage key, so config entries cannot clobber each other."""
+    return f"{DOMAIN}_room_models.{entry_id}"
 MODEL_SAVE_INTERVAL = 30.0
 # A link absent from consecutive successful polls is dropped after this many
 # misses so stale LinkState objects cannot keep feeding room aggregates.
@@ -61,7 +68,8 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
         self._link_misses: dict[str, int] = {}
         self.link_rooms = self._configured_link_rooms()
         self.room_models: dict[str, RoomPresenceModel] = {}
-        self._model_store = Store(hass, MODEL_STORE_VERSION, MODEL_STORE_KEY)
+        self._model_store = Store(hass, MODEL_STORE_VERSION, model_store_key(entry.entry_id))
+        self._legacy_model_store = Store(hass, MODEL_STORE_VERSION, LEGACY_MODEL_STORE_KEY)
         self._models_loaded = False
         self._models_dirty = False
         self._last_model_save = 0.0
@@ -141,6 +149,16 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
         self._models_loaded = True
         try:
             data = await self._model_store.async_load()
+            if data is None:
+                # First start on a per-entry store: adopt the old shared store
+                # once so existing calibrations survive the upgrade. With
+                # several entries each adopts the same copy, which is no worse
+                # than the shared behaviour it replaces; recapture to separate.
+                data = await self._legacy_model_store.async_load()
+                if data:
+                    _LOGGER.info("adopted legacy shared room model store for entry %s",
+                                 self.entry.entry_id)
+                    self._models_dirty = True
         except Exception:  # noqa: BLE001 - corrupt store must not break sensing
             _LOGGER.warning("room model store unreadable; starting fresh", exc_info=True)
             return

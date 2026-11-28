@@ -38,6 +38,15 @@ async def _async_options_update_listener(hass: "HomeAssistant", entry: "ConfigEn
     await hass.config_entries.async_reload(entry.entry_id)
 
 
+async def async_remove_entry(hass: "HomeAssistant", entry: "ConfigEntry") -> None:
+    """Delete the entry's persisted room models when the entry is removed."""
+    from homeassistant.helpers.storage import Store
+
+    from .coordinator import MODEL_STORE_VERSION, model_store_key
+
+    await Store(hass, MODEL_STORE_VERSION, model_store_key(entry.entry_id)).async_remove()
+
+
 async def async_unload_entry(hass: "HomeAssistant", entry: "ConfigEntry") -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
