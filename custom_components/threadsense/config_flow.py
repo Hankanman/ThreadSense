@@ -11,7 +11,7 @@ from .const import (CONF_AUTO_BASELINE, CONF_DIAGNOSTICS_URL, CONF_LINK_ROOMS,
                     CONF_OCCUPIED_THRESHOLD, CONF_ROOM_AREAS, CONF_SCAN_INTERVAL,
                     CONF_SIMULATOR_SCENARIO, CONF_SOURCE, DEFAULT_SCAN_INTERVAL,
                     DOMAIN, MAX_SCAN_INTERVAL, MIN_SCAN_INTERVAL)
-from .core.rooms import normalize_room_id, parse_link_room_map
+from .core.rooms import (entry_value, normalize_room_id, parse_link_room_map)
 
 SCENARIOS = ["empty", "static_presence", "movement", "interference", "drift"]
 SOURCES = ["simulator", "thread_neighbor_feed", "thread_diagnostic_preview"]
@@ -92,8 +92,7 @@ class ThreadSenseOptionsFlow(config_entries.OptionsFlow):
     """Two-step options flow: global settings, then per-room device/threshold setup."""
 
     def _value(self, key, default=None):
-        return (self.config_entry.options.get(key)
-                or self.config_entry.data.get(key) or default)
+        return entry_value(self.config_entry, key, default)
 
     async def async_step_init(self, user_input=None):
         if user_input is not None:
@@ -123,12 +122,13 @@ class ThreadSenseOptionsFlow(config_entries.OptionsFlow):
         """Union of rooms from the pending form, existing config and text mapping."""
         pending = self._pending()
         rooms: set[str] = set()
-        for area in pending.get(CONF_ROOM_AREAS) or self._value(CONF_ROOM_AREAS, []) or []:
+        areas = pending.get(CONF_ROOM_AREAS, self._value(CONF_ROOM_AREAS, [])) or []
+        for area in areas:
             rooms.add(normalize_room_id(str(area)))
-        existing = self.config_entry.options.get("rooms") or self.config_entry.data.get("rooms") or {}
+        existing = entry_value(self.config_entry, "rooms", {})
         if isinstance(existing, dict):
             rooms.update(normalize_room_id(str(k)) for k in existing)
-        text = pending.get(CONF_LINK_ROOMS) or self._value(CONF_LINK_ROOMS, "") or ""
+        text = pending.get(CONF_LINK_ROOMS, self._value(CONF_LINK_ROOMS, "")) or ""
         rooms.update(parse_link_room_map(text).values())
         return sorted(rooms)
 
@@ -140,7 +140,7 @@ class ThreadSenseOptionsFlow(config_entries.OptionsFlow):
         for link_id in links:
             keys.add(str(link_id))
             keys.add(str(link_id).split(":", 1)[0])
-        existing = self.config_entry.options.get("rooms") or {}
+        existing = entry_value(self.config_entry, "rooms", {})
         if isinstance(existing, dict):
             for cfg in existing.values():
                 if isinstance(cfg, dict):
@@ -148,7 +148,7 @@ class ThreadSenseOptionsFlow(config_entries.OptionsFlow):
         return sorted(keys)
 
     def _existing_room_cfg(self, room_id: str) -> dict:
-        existing = self.config_entry.options.get("rooms") or self.config_entry.data.get("rooms") or {}
+        existing = entry_value(self.config_entry, "rooms", {})
         if isinstance(existing, dict):
             cfg = existing.get(room_id) or existing.get(normalize_room_id(room_id)) or {}
             if isinstance(cfg, dict):

@@ -2,12 +2,11 @@
 
 ## Current implementation status
 
-- The live Thread diagnostics collector is not connected yet. A parser exists for real neighbor diagnostic records; simulator data are synthetic and do not model a real apartment.
-- Thread-only availability is conditional: existing endpoints must expose fresh neighbor RSSI/LQI diagnostics at useful cadence. The OTBR adapter remains diagnostic-only; it never fabricates RSSI or CSI.
-- HA integration wires one demo link and one demo room, not a configurable house model.
-- The current occupancy score is an algorithm prototype and is neither a calibrated probability nor a validated classifier.
-- There is no persistence-backed calibration manager, topology editor, adaptive learner or ground-truth evaluation suite yet. Activity classification is out of product scope.
-- The HA integration scaffold has not been validated against a live HA installation.
+- There is still no direct live Thread/Matter collector. The integration can poll a user-supplied neighbor-diagnostics JSON feed; the OTBR adapter remains diagnostic-only and never fabricates RSSI or CSI.
+- Thread-only availability is conditional: existing endpoints must expose fresh neighbor RSSI/LQI diagnostics at useful cadence. Unsupported or sparse networks must stay unavailable.
+- The HA integration supports configurable room/link mapping and per-room models with `.storage` persistence, but the simulator remains synthetic and the feed path has not been validated against a live Thread installation.
+- The occupancy score is an unvalidated heuristic, not a calibrated probability. Rooms stay `unknown` until an explicit empty baseline (or the explicit auto-baseline commissioning option) exists; occupied reference calibration is optional.
+- The HA integration has component-level tests but has not been validated end-to-end in a live HA installation.
 
 ## Sensing constraints
 

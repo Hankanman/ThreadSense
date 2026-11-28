@@ -1,0 +1,165 @@
+"""Home Assistant-facing integration checks that do not need a live HA instance."""
+from types import SimpleNamespace
+
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+
+from custom_components.threadsense.binary_sensor import ThreadSenseRoomOccupancy
+from custom_components.threadsense.config_flow import ThreadSenseOptionsFlow
+from custom_components.threadsense.coordinator import ThreadSenseCoordinator
+from custom_components.threadsense.core.samples import RoomState
+
+
+def _entry(**overrides):
+    data = {
+        "name": "ThreadSense",
+        "source": "simulator",
+        "simulator_scenario": "empty",
+        "diagnostics_url": "",
+        "link_rooms": "",
+        "room_areas": [],
+        "scan_interval": 5,
+        "occupied_threshold": 0.55,
+    }
+    data.update(overrides.pop("data", {}))
+    options = {}
+    options.update(overrides.pop("options", {}))
+    return SimpleNamespace(
+        entry_id="entry1",
+        title="ThreadSense",
+        data=data,
+        options=options,
+        async_on_unload=lambda _callback: None,
+        **overrides,
+    )
+
+
+def _coordinator(hass, entry):
+    coordinator = ThreadSenseCoordinator(hass, entry)
+    coordinator._models_loaded = True
+    return coordinator
+
+
+async def test_simulator_update_produces_room_state(tmp_path):
+    hass = HomeAssistant(str(tmp_path))
+    entry = _entry(data={"link_rooms": "sim-link-1 = kitchen", "auto_baseline": True})
+    coordinator = _coordinator(hass, entry)
+
+    data = None
+    for _ in range(40):
+        data = await coordinator._async_update_data()
+
+    assert data["status"] == "simulated"
+    assert data["link_rooms"]["sim-link-1"] == "kitchen"
+    room = data["rooms"]["kitchen"]
+    assert room.probability is not None
+    assert room.label in {"clear", "occupied"}
+
+
+async def test_room_model_does_not_learn_without_declared_baseline(tmp_path):
+    hass = HomeAssistant(str(tmp_path))
+    entry = _entry(data={"link_rooms": "sim-link-1 = kitchen"})
+    coordinator = _coordinator(hass, entry)
+
+    data = None
+    for _ in range(40):
+        data = await coordinator._async_update_data()
+
+    room = data["rooms"]["kitchen"]
+    assert room.label == "unknown"
+    assert room.probability is None
+
+
+async def test_links_missing_from_polls_are_eventually_dropped(tmp_path):
+    hass = HomeAssistant(str(tmp_path))
+    coordinator = _coordinator(hass, _entry())
+    coordinator.links = {"seen": object(), "gone": object()}
+
+    coordinator._note_poll_link_ids({"seen"})
+    assert "gone" in coordinator.links
+    coordinator._note_poll_link_ids({"seen"})
+    assert "gone" not in coordinator.links
+    assert "seen" in coordinator.links
+
+
+def test_occupancy_binary_sensor_preserves_unknown():
+    entry = _entry()
+    for label, expected in (("unknown", None), ("clear", False), ("occupied", True)):
+        room = RoomState("kitchen", None, label, "unavailable", 0, 0.0, None, ())
+        coordinator = SimpleNamespace(
+            data={"status": "measured", "rooms": {"kitchen": room}, "simulated": False},
+            async_add_listener=lambda *_args, **_kwargs: None,
+        )
+        entity = ThreadSenseRoomOccupancy(coordinator, entry, "kitchen")
+        assert entity.is_on is expected
+
+
+def _options_flow(entry):
+    flow = ThreadSenseOptionsFlow()
+    flow.hass = SimpleNamespace(
+        data={},
+        config_entries=SimpleNamespace(async_get_known_entry=lambda entry_id: entry)
+    )
+    flow.handler = entry.entry_id
+    return flow
+
+
+def test_options_flow_honors_cleared_values_over_stale_data():
+    entry = _entry(
+        options={"diagnostics_url": "", "auto_baseline": False, "rooms": {}},
+        data={
+            "diagnostics_url": "http://old.example/feed",
+            "auto_baseline": True,
+            "link_rooms": "node = kitchen",
+            "room_areas": ["office"],
+            "rooms": {"garage": {"links": ["node"]}},
+        },
+    )
+    flow = _options_flow(entry)
+
+    assert flow._value("diagnostics_url") == ""
+    assert flow._value("auto_baseline") is False
+
+
+async def test_options_flow_cleared_rooms_do_not_resurrect_stale_mapping():
+    entry = _entry(
+        options={"link_rooms": "", "room_areas": [], "rooms": {}},
+        data={"link_rooms": "node = kitchen", "room_areas": ["office"]},
+    )
+    flow = _options_flow(entry)
+    result = await flow.async_step_init({
+        "simulator_scenario": "empty",
+        "diagnostics_url": "",
+        "link_rooms": "",
+        "room_areas": [],
+        "auto_baseline": False,
+        "scan_interval": 5,
+        "occupied_threshold": 0.55,
+    })
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert "rooms" not in result["data"]
+
+
+async def test_options_flow_rooms_step_assigns_links_and_threshold():
+    flow = _options_flow(_entry())
+    shown = await flow.async_step_init({
+        "simulator_scenario": "empty",
+        "diagnostics_url": "",
+        "link_rooms": "",
+        "room_areas": ["office"],
+        "auto_baseline": False,
+        "scan_interval": 5,
+        "occupied_threshold": 0.55,
+    })
+    assert shown["type"] is FlowResultType.FORM
+    assert shown["step_id"] == "rooms"
+
+    created = await flow.async_step_rooms({
+        "links_office": ["sim-link-1"],
+        "thr_office": 0.6,
+    })
+    assert created["type"] is FlowResultType.CREATE_ENTRY
+    assert created["data"]["rooms"] == {
+        "office": {"links": ["sim-link-1"], "threshold": 0.6}
+    }

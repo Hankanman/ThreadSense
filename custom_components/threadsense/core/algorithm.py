@@ -12,6 +12,8 @@ from .samples import LinkState, RoomState, SignalSample
 
 MAD_SCALE = 1.4826
 MIN_BASELINE_SAMPLES = 5
+DEVIATION_FEATURE_SCALE = 4.0
+BASELINE_ADMISSION_DEVIATION = 2.0
 
 
 def robust_mad(values: Iterable[float]) -> tuple[float | None, float | None]:
@@ -42,10 +44,10 @@ class LinkProcessor:
         # Robust standardized residual; an epsilon prevents division by zero.
         deviation = None if center is None or len(baseline_values) < self.minimum_samples else (value - center) / max(MAD_SCALE * (raw_mad or 0.0), 1.0)
         # A sample is admitted to baseline only when it is not a strong outlier.
-        if deviation is None or abs(deviation) <= 3.5:
+        if deviation is None or abs(deviation) <= BASELINE_ADMISSION_DEVIATION:
             baseline_values.append(value)
         history.append(sample)
-        features = self._features(history)
+        features = self._features(history, deviation)
         quality = self._sample_quality(history)
         b, mad = robust_mad(baseline_values)
         flags = list(sample.quality_flags)
@@ -57,15 +59,19 @@ class LinkProcessor:
                          features, sample.timestamp, tuple(dict.fromkeys(flags)))
 
     @staticmethod
-    def _features(history: deque[SignalSample]) -> float | None:
+    def _features(history: deque[SignalSample], deviation: float | None = None) -> float | None:
         values = [x.rssi_dbm if x.rssi_dbm is not None else float(x.lqi) for x in history]
-        if len(values) < 2:
+        change = None
+        if len(values) >= 2:
+            _, mad = robust_mad(values)
+            if mad is not None:
+                # Non-negative bounded signal-change feature (0..1), heuristic only.
+                change = min(1.0, mad / 12.0)
+        deviation_feature = 0.0 if deviation is None else min(
+            1.0, abs(deviation) / DEVIATION_FEATURE_SCALE)
+        if change is None and deviation is None:
             return None
-        center, mad = robust_mad(values)
-        if center is None or mad is None:
-            return None
-        # Non-negative bounded signal-change feature (0..1), heuristic only.
-        return min(1.0, mad / 12.0)
+        return min(1.0, max(change or 0.0, deviation_feature))
 
     @staticmethod
     def _sample_quality(history: deque[SignalSample]) -> float:

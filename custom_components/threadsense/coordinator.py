@@ -20,8 +20,8 @@ from .const import (CONF_AUTO_BASELINE, CONF_DIAGNOSTICS_URL, CONF_LINK_ROOMS,
                     DOMAIN, MAX_SCAN_INTERVAL, MIN_SCAN_INTERVAL)
 from .core.algorithm import LinkProcessor, aggregate_links
 from .core.model import MODEL_VERSION, RoomPresenceModel
-from .core.rooms import (configured_room_ids, normalize_room_id,
-                         room_link_assignments)
+from .core.rooms import (configured_room_ids, entry_value, normalize_room_id,
+                         resolve_link_room, room_link_assignments)
 from .core.samples import RoomState
 from .core.simulator import generate_scenario
 
@@ -35,6 +35,9 @@ FEED_TIMEOUT = aiohttp.ClientTimeout(total=10)
 MODEL_STORE_KEY = f"{DOMAIN}_room_models"
 MODEL_STORE_VERSION = 1
 MODEL_SAVE_INTERVAL = 30.0
+# A link absent from consecutive successful polls is dropped after this many
+# misses so stale LinkState objects cannot keep feeding room aggregates.
+LINK_MISS_LIMIT = 2
 
 
 class ThreadSenseCoordinator(DataUpdateCoordinator):
@@ -50,6 +53,7 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
         self.simulation_stream = []
         self.simulation_scenario = None
         self.links = {}
+        self._link_misses: dict[str, int] = {}
         self.link_rooms = self._configured_link_rooms()
         self.room_models: dict[str, RoomPresenceModel] = {}
         self._model_store = Store(hass, MODEL_STORE_VERSION, MODEL_STORE_KEY)
@@ -61,14 +65,16 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
 
     @staticmethod
     def _scan_interval(entry: ConfigEntry) -> int:
-        raw = entry.options.get(CONF_SCAN_INTERVAL) or entry.data.get(CONF_SCAN_INTERVAL) or DEFAULT_SCAN_INTERVAL
+        raw = entry_value(entry, CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
         try:
             return max(MIN_SCAN_INTERVAL, min(MAX_SCAN_INTERVAL, int(raw)))
         except (TypeError, ValueError):
             return DEFAULT_SCAN_INTERVAL
 
     def _room_config(self, room_id: str) -> dict:
-        raw = self.entry.options.get("rooms") or self.entry.data.get("rooms") or {}
+        raw = entry_value(self.entry, "rooms", {})
+        if not isinstance(raw, dict):
+            return {}
         cfg = raw.get(room_id) or raw.get(normalize_room_id(room_id)) or {}
         return cfg if isinstance(cfg, dict) else {}
 
@@ -85,18 +91,17 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
         return room_link_assignments(self.entry)
 
     def _diagnostics_url(self) -> str | None:
-        return self.entry.options.get(CONF_DIAGNOSTICS_URL) or self.entry.data.get(CONF_DIAGNOSTICS_URL)
+        return entry_value(self.entry, CONF_DIAGNOSTICS_URL)
 
     def _occupied_threshold(self) -> float:
-        raw = self.entry.options.get(CONF_OCCUPIED_THRESHOLD) or self.entry.data.get(CONF_OCCUPIED_THRESHOLD, 0.55)
+        raw = entry_value(self.entry, CONF_OCCUPIED_THRESHOLD, 0.55)
         try:
             return float(raw)
         except (TypeError, ValueError):
             return 0.55
 
     def _auto_baseline(self) -> bool:
-        return bool(self.entry.options.get(CONF_AUTO_BASELINE)
-                    or self.entry.data.get(CONF_AUTO_BASELINE))
+        return bool(entry_value(self.entry, CONF_AUTO_BASELINE, False))
 
     def _configured_room_ids(self) -> list[str]:
         return configured_room_ids(self.entry)
@@ -218,6 +223,23 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
             )
         return result
 
+    def _note_poll_link_ids(self, link_ids) -> None:
+        seen = {str(link_id) for link_id in link_ids}
+        for link_id in seen:
+            self._link_misses[link_id] = 0
+        for link_id in list(self.links):
+            if link_id in seen:
+                continue
+            misses = self._link_misses.get(link_id, 0) + 1
+            if misses >= LINK_MISS_LIMIT:
+                self.links.pop(link_id, None)
+                self._link_misses.pop(link_id, None)
+            else:
+                self._link_misses[link_id] = misses
+        for link_id in list(self._link_misses):
+            if link_id not in self.links:
+                self._link_misses.pop(link_id, None)
+
     # -- sources ----------------------------------------------------------------
 
     @staticmethod
@@ -230,12 +252,13 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
         await self._ensure_models_loaded()
         # Options may change the room mapping or feed URL; re-read each cycle.
         self.link_rooms = self._configured_link_rooms()
-        source = self.entry.data.get(CONF_SOURCE, "simulator")
+        source = entry_value(self.entry, CONF_SOURCE, "simulator")
         if source == "simulator":
             data = await self._update_simulator()
         elif source == FEED_SOURCE:
             data = await self._update_feed()
         else:
+            self._note_poll_link_ids(())
             status = await self.collector.async_status()
             return self._unavailable(status.message, source="otbr_diagnostic",
                                      collector_available=status.available)
@@ -243,8 +266,7 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
         return data
 
     async def _update_simulator(self) -> dict:
-        scenario = self.entry.options.get(CONF_SIMULATOR_SCENARIO,
-                      self.entry.data.get(CONF_SIMULATOR_SCENARIO, "movement"))
+        scenario = entry_value(self.entry, CONF_SIMULATOR_SCENARIO, "movement")
         if not self.simulation_stream or self.simulation_scenario != scenario:
             self.simulation_stream = generate_scenario(scenario, count=600, seed=7)
             self.simulation_index = 0
@@ -256,6 +278,7 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
         self.latest_sample = sample
         state = self.processor.add(sample)
         self.links[state.link_id] = state
+        self._note_poll_link_ids((state.link_id,))
         link_rooms = self._effective_link_rooms()
         raw_rooms = self._aggregate_rooms(link_rooms)
         rooms = self._apply_room_models(raw_rooms, eligible=True)
@@ -267,6 +290,7 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
     async def _update_feed(self) -> dict:
         url = self._diagnostics_url()
         if not url:
+            self._note_poll_link_ids(())
             return self._unavailable("No diagnostics URL configured", source=FEED_SOURCE)
         try:
             session = async_get_clientsession(self.hass)
@@ -275,15 +299,18 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
                 payload = await response.json(content_type=None)
         except (aiohttp.ClientError, TimeoutError, ValueError) as err:
             _LOGGER.debug("neighbor feed request failed: %s", err)
+            self._note_poll_link_ids(())
             return self._unavailable(f"Diagnostics feed request failed ({type(err).__name__})",
                                      source=FEED_SOURCE)
         samples = parse_feed_payload(payload)
         if not samples:
+            self._note_poll_link_ids(())
             return self._unavailable("Feed contained no measured neighbor diagnostics",
                                      source=FEED_SOURCE, status="insufficient_thread_diagnostics")
         for sample in samples:
             state = self.processor.add(sample)
             self.links[state.link_id] = state
+        self._note_poll_link_ids(sample.link_id for sample in samples)
         link_rooms = self._effective_link_rooms()
         raw_rooms = self._aggregate_rooms(link_rooms)
         rooms = self._apply_room_models(raw_rooms, eligible=True)
@@ -297,7 +324,7 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
     async def async_get_config_entry_diagnostics(self):
         data = self.data or {}
         return {
-            "source": self.entry.data.get(CONF_SOURCE, "simulator"),
+            "source": entry_value(self.entry, CONF_SOURCE, "simulator"),
             "coordinator_status": data.get("status", "not_ready"),
             "diagnostic": data.get("diagnostic"),
             "data_quality": data.get("data_quality", 0.0),

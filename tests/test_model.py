@@ -11,9 +11,10 @@ def _feed(model, values, eligible=True):
 
 def test_model_stays_unknown_until_baseline_ready():
     m = RoomPresenceModel(room_id="r", min_baseline=5)
+    m.request_capture("empty")
     out = _feed(m, [0.05] * 4)
     assert all(o["label"] == "unknown" for o in out)
-    assert out[-1]["model_state"] == "learning"
+    assert out[-1]["model_state"] == "capturing"
     out = m.update(0.05, eligible=True)
     assert out["model_state"] == "ready"
     assert out["label"] in {"clear", "occupied"}
@@ -38,6 +39,7 @@ def test_capture_window_marks_baseline_and_scores_deviations():
 
 def test_ineligible_samples_freeze_learning_and_eventually_stale():
     m = RoomPresenceModel(room_id="r", min_baseline=3, stale_after=4)
+    m.request_capture("empty")
     for _ in range(3):
         m.update(0.05, eligible=True)
     assert m.state == "ready"
@@ -53,6 +55,7 @@ def test_ineligible_samples_freeze_learning_and_eventually_stale():
 
 def test_drift_track_never_learns_anomalous_values():
     m = RoomPresenceModel(room_id="r", min_baseline=5)
+    m.request_capture("empty")
     for _ in range(5):
         m.update(0.02, eligible=True)
     before = list(m._baseline)
@@ -64,6 +67,7 @@ def test_drift_track_never_learns_anomalous_values():
 
 def test_reset_returns_to_learning():
     m = RoomPresenceModel(room_id="r", min_baseline=3)
+    m.request_capture("empty")
     for _ in range(3):
         m.update(0.05, eligible=True)
     m.reset()
@@ -107,6 +111,7 @@ def test_occupied_reference_improves_two_point_classification():
 
 def test_occupied_capture_does_not_replace_empty_baseline():
     m = RoomPresenceModel(room_id="r", min_baseline=5)
+    m.request_capture("empty")
     for _ in range(5):
         m.update(0.02, eligible=True)
     m.request_capture("occupied")
@@ -126,3 +131,29 @@ def test_capture_kind_roundtrip():
     m2 = RoomPresenceModel.from_dict(m.to_dict())
     assert m2.occupied_reference_ready
     assert len(m2._baseline) == 0  # occupied capture never fills empty baseline
+
+
+def test_empty_recalibration_replaces_old_baseline():
+    m = RoomPresenceModel(room_id="r", min_baseline=5)
+    m.request_capture("empty")
+    for _ in range(5):
+        m.update(0.02, eligible=True)
+    m.request_capture("empty")
+    for _ in range(5):
+        m.update(0.4, eligible=True)
+    assert list(m._baseline) == [0.4] * 5
+
+
+def test_occupied_capture_without_empty_baseline_stays_unknown():
+    m = RoomPresenceModel(room_id="r", min_baseline=3)
+    m.request_capture("occupied")
+    for _ in range(3):
+        m.update(0.9, eligible=True)
+    assert m.state == "learning"
+    out = m.update(0.9, eligible=True)
+    assert out["label"] == "unknown"
+    assert len(m._baseline) == 0
+    m.request_capture("empty")
+    for _ in range(3):
+        m.update(0.05, eligible=True)
+    assert m.state == "ready"

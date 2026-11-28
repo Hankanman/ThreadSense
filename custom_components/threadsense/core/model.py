@@ -3,8 +3,8 @@
 Heuristic, versioned and Home-Assistant-free. The model learns robust
 baseline distributions (median + MAD) of the room aggregate score:
 
-- an *empty* baseline, collected during explicit user-declared capture or
-  conservative sub-median drift tracking,
+- an *empty* baseline, collected only during explicit user-declared capture;
+  a ready baseline may then be adapted by conservative drift tracking,
 - an optional *occupied* reference, collected only through an explicit
   user-declared capture while the room is occupied.
 
@@ -23,7 +23,7 @@ DEFAULT_BASELINE_WINDOW = 120
 DEFAULT_MIN_BASELINE = 30
 DEFAULT_QUALITY_GATE = 0.5
 DEFAULT_STALE_AFTER = 10
-_EPS = 0.02
+_EPS = 0.2
 
 
 def _median(values) -> float | None:
@@ -52,9 +52,9 @@ def _dist(value: float, med: float, mad: float | None) -> float:
 class RoomPresenceModel:
     """One adaptive baseline pair per room.
 
-    ``state`` lifecycle: ``learning`` → ``ready`` → ``stale`` (recovers on the
-    next eligible sample). ``capture_kind`` selects which reference a running
-    capture fills (``empty`` or ``occupied``).
+    ``state`` lifecycle: ``learning`` → ``capturing`` → ``ready`` → ``stale``
+    (recovers on the next eligible sample). ``capture_kind`` selects which
+    reference a running capture fills (``empty`` or ``occupied``).
     """
 
     room_id: str
@@ -87,6 +87,8 @@ class RoomPresenceModel:
         """
         if kind not in ("empty", "occupied"):
             kind = "empty"
+        target = self._occupied if kind == "occupied" else self._baseline
+        target.clear()
         self.state = "capturing"
         self.capture_kind = kind
         self._capture_remaining = self.min_baseline
@@ -120,11 +122,6 @@ class RoomPresenceModel:
 
         if self.state == "capturing":
             self._capture_sample(value)
-        elif len(self._baseline) < self.min_baseline:
-            self._append_baseline(value)
-            if len(self._baseline) >= self.min_baseline:
-                self.state = "ready"
-                self.last_reason = "baseline_ready"
         elif self.state == "ready":
             self._drift_track(value)
 
@@ -146,15 +143,13 @@ class RoomPresenceModel:
             self.last_reason = f"{self.capture_kind}_capture_complete"
             self.capture_kind = "empty"
 
-    def _append_baseline(self, value: float) -> None:
-        self._baseline.append(value)
-
     def _drift_track(self, value: float) -> None:
-        """Only clearly sub-median samples may update a ready baseline."""
+        """Only near-median, non-increasing samples may update a ready baseline."""
         med, mad = _robust_stats(self._baseline)
         if med is None:
             return
-        if _dist(value, med, mad) <= 0.5:
+        z = (value - med) / max(1.4826 * (mad or 0.0), _EPS)
+        if -0.5 <= z <= 0.0:
             self._baseline.append(value)
 
     def _score(self, value: float) -> dict:
@@ -176,7 +171,7 @@ class RoomPresenceModel:
         probability = 1.0 / (1.0 + math.exp(-z))
         probability = round(min(0.99, max(0.01, probability)), 4)
         label = "occupied" if probability >= self.threshold else "clear"
-        return self._result(probability, label, "model_v2_calibrated", "ready", tuple(evidence))
+        return self._result(probability, label, "model_v2_heuristic", "ready", tuple(evidence))
 
     def _public_state(self) -> str:
         return self.state

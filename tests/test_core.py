@@ -44,6 +44,19 @@ def test_data_quality_flags_reduce_quality():
     assert "low_data_quality" in state.flags
 
 
+def test_static_offset_after_baseline_keeps_feature_high():
+    processor = LinkProcessor()
+    for i in range(10):
+        processor.add(sample(-62.0, i))
+    state = processor.add(sample(-57.0, 10))
+    assert state.normalized_deviation is not None and state.normalized_deviation > 3
+    assert state.feature is not None and state.feature > 0.8
+    # A sustained offset must not decay back to a low change-only feature.
+    for i in range(11, 18):
+        state = processor.add(sample(-57.0, i))
+    assert state.feature is not None and state.feature > 0.8
+
+
 def test_occupancy_without_features_is_unknown_not_clear():
     state = infer_shadow_occupancy("room", [])
     assert state.probability is None

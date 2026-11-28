@@ -40,6 +40,19 @@ def normalize_room_id(room_id: str) -> str:
     return slug or "room"
 
 
+def entry_value(entry, key: str, default=None):
+    """Return ``options[key]`` when present, otherwise ``data[key]``.
+
+    Presence matters: an explicit empty/false option must override stored
+    setup data instead of falling back to the old value.
+    """
+    options = getattr(entry, "options", None) or {}
+    if key in options:
+        return options[key]
+    data = getattr(entry, "data", None) or {}
+    return data.get(key, default)
+
+
 def resolve_link_room(link_id: str, mapping: dict[str, str]) -> str | None:
     """Resolve a link id to its configured room, or ``None``.
 
@@ -63,7 +76,7 @@ def resolve_link_room(link_id: str, mapping: dict[str, str]) -> str | None:
 
 
 def _room_configs(entry) -> dict:
-    raw = entry.options.get("rooms") or entry.data.get("rooms") or {}
+    raw = entry_value(entry, "rooms", {})
     return raw if isinstance(raw, dict) else {}
 
 
@@ -74,8 +87,7 @@ def room_link_assignments(entry) -> dict[str, str]:
     configs (``options["rooms"][room_id]["links"]``). Structured entries win
     over the text mapping for the same key.
     """
-    mapping = parse_link_room_map(
-        entry.options.get("link_rooms") or entry.data.get("link_rooms"))
+    mapping = parse_link_room_map(entry_value(entry, "link_rooms"))
     for room_id, cfg in _room_configs(entry).items():
         if not isinstance(cfg, dict):
             continue
@@ -88,7 +100,7 @@ def room_link_assignments(entry) -> dict[str, str]:
 def _configured_rooms(entry) -> set[str]:
     """Room ids explicitly configured via rooms config, areas or link mapping."""
     mapping = room_link_assignments(entry)
-    areas = entry.options.get("room_areas") or entry.data.get("room_areas") or []
+    areas = entry_value(entry, "room_areas", []) or []
     if isinstance(areas, str):
         areas = [areas]
     room_keys = {normalize_room_id(str(k)) for k in _room_configs(entry)}
@@ -117,6 +129,6 @@ def entity_rooms(entry) -> list[str]:
     result = sorted(rooms)
     # With several configured rooms (or any explicit link assignment) unmapped
     # links need a visible home; a single room with no mapping takes all links.
-    if mapping or len(result) > 1:
+    if (mapping or len(result) > 1) and "unassigned" not in result:
         result.append("unassigned")
     return result

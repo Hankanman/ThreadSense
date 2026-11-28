@@ -8,6 +8,7 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
+from .core.model import MODEL_VERSION
 from .core.rooms import entity_rooms
 
 _KINDS = {
@@ -56,6 +57,6 @@ class ThreadSenseBaselineButton(CoordinatorEntity, ButtonEntity):
         return {"room": self._room_id,
                 "calibration": self._kind,
                 "model_state": model.state if model else "learning",
-                "model_version": "room-presence-v2",
+                "model_version": MODEL_VERSION,
                 "basis": "unvalidated heuristic",
                 "simulated": data.get("simulated", False)}

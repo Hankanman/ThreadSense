@@ -71,7 +71,7 @@ The sensing "devices" are the Thread nodes that appear as feed observers. To use
    - Exact link ids win over observer/prefix matches.
 4. If a `room_id` equals an HA area name or area id, the generated entities are placed into that area automatically.
 5. Each room gets three entities: `<room> score` (0–100 %), `<room> state` (`unknown` / `clear` / `occupied`) and `<room> experimental motion`. Unmapped links report under `unassigned`; configured rooms without links stay `unknown` — never faked `clear`.
-6. Tune detection with *Occupied threshold*: the room is `occupied` when the combined link-change probability exceeds it. Lower values detect subtler changes but raise false positives; the score is still an unvalidated heuristic.
+6. Tune detection with *Occupied threshold*: after the room model is calibrated, the room is `occupied` when its presence score exceeds it. Lower values detect subtler changes but raise false positives; the score is still an unvalidated heuristic.
 
 ## 5. Per-room virtual sensors: devices and calibration
 
@@ -80,16 +80,16 @@ Every room behaves like its own configurable presence sensor:
 - **Rooms** come from selected HA areas, the link mapping, and per-room configs created in the options flow.
 - **Configure → Room setup** (second options step) shows one section per room: a multi-select of the observer/node names and link ids discovered so far (free text allowed for nodes not yet seen) plus an optional per-room *occupied threshold* override. This decides **which devices feed each room's model**.
 - Per room there are three buttons: **Capture empty baseline** (room empty), **Capture occupied baseline** (someone present) and **Reset model**. Two-point calibration gives the model both reference distributions; with only the empty baseline it falls back to deviation scoring.
-- Occupied calibration is optional but recommended: declare the room occupied for ~30 eligible samples. It never replaces the empty baseline and is stored separately (`occupied_reference` in diagnostics).
+- A room stays `unknown` until an empty baseline is captured, either explicitly with the button or through *Auto baseline capture* (options). Auto capture is only a commissioning shortcut: enable it while the room is actually empty, because the first eligible samples become the baseline.
+- Occupied calibration is optional but recommended: declare the room occupied for ~30 eligible samples. It never replaces the empty baseline and is stored separately (`occupied_reference` in diagnostics). Re-running **Capture empty baseline** replaces the old empty reference.
 - Model state is visible in entity attributes (`model_state`: `learning` / `capturing` / `ready` / `stale`) and diagnostics (`room_models`, `model_version` = `room-presence-v2`).
-- **Eligibility gates:** only fresh, sufficiently high-quality samples train or score the model; stale/low-quality input freezes learning and eventually marks the room `stale` (honest `unknown`, recovers automatically).
-- Baseline drift tracking is deliberately conservative: only clearly sub-median values may update a ready baseline, so occupied periods can never become the baseline. The model never trains from its own label.
-- *Auto baseline capture* (options) starts the empty-baseline capture automatically on first eligible data — a commissioning shortcut for demos; prefer the explicit buttons for real deployments.
+- **Eligibility gates:** only fresh, sufficiently high-quality samples train or score the model; stale/low-quality input freezes learning and eventually marks the room `stale` (honest `unknown`, recovers automatically). Links missing from consecutive feed polls are dropped after a short grace period instead of contributing stale evidence.
+- Baseline drift tracking is deliberately conservative: only near-median, non-increasing values may update a ready baseline, so occupied periods cannot become the baseline. The model never trains from its own label.
 
 ## 6. Verify
 
 - Entities exist per room and show attributes `room`, `label`, `confidence`, `basis: unvalidated heuristic`, `simulated`, `source_status`.
-- `<room> state` reads `unknown` until links are assigned **and** measured; `clear`/`occupied` follow the configured threshold. `unknown` is an honest state, not a bug.
+- `<room> state` reads `unknown` until links are assigned **and** an empty baseline exists; `clear`/`occupied` follow the configured threshold. `<room> experimental motion` stays unavailable while the room state is `unknown` — that is the designed honest state, not `off`.
 - Simulator mode: values move with the chosen scenario and carry `simulated: true`.
 - Feed mode with a reachable endpoint: `source_status: measured`; without data the entities stay `unknown`/`unavailable` — that is the designed honest state.
 - **Download diagnostics** on the entry returns a redacted payload (no signal values, no URLs with credentials).

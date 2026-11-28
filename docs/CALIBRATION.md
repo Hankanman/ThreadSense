@@ -4,7 +4,7 @@
 
 Calibration can learn the normal behavior of diagnostic links already present in the Thread network and detect changes that correlate with anonymous room-level movement. It cannot create measurements that devices do not expose, discover physical coordinates from network diagnostics, or prove its own predictions correct.
 
-The current repository contains no live Thread diagnostics collector and no persisted adaptive learner. The parser and model are research components. Do not describe the integration as self-calibrating until the collector, state machine, persistence, rollback and field evaluation are implemented.
+The repository now contains a neighbor-feed collector path, per-room models and `.storage` persistence, but they remain unvalidated research components. Do not describe the integration as self-calibrating or accurate until live-source verification and held-out evaluation are complete.
 
 ## Required information
 

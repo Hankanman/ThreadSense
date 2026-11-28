@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Fixed config-entry setup failing with `NameError: resolve_link_room` so simulator and neighbor-feed updates produce per-room states again.
+- Fixed option/config precedence: explicitly cleared feed URL, link mapping, room areas, room configs and auto-baseline now override stale entry data instead of being ignored.
+- Per-room occupancy binary sensors now preserve `unknown` as unavailable instead of reporting `off`.
+- Neighbor-feed links that disappear from consecutive polls are dropped after a short grace period so stale link states cannot keep feeding room aggregates.
+- RF link features now include sustained deviation from the link baseline, so present-but-still offsets are not mistaken for clear rooms; baseline admission is stricter to avoid absorbing step changes.
+- Room presence models no longer learn an implicit baseline from arbitrary early samples. They require an explicit empty capture (or the `auto_baseline` commissioning option); recalibration replaces the stored reference, drift tracking cannot ratchet the baseline upward, and the score is labeled as an unvalidated heuristic rather than calibrated.
+- Added HA-facing integration tests for coordinator updates, stale-link pruning, unknown binary-sensor state, cleared options and baseline gating.
 - Fixed the Home Assistant config flow failing with `Invalid handler specified`: the component imported repository-root `collectors`/`processing`/`models` packages that do not exist inside Home Assistant. The core now lives self-contained in `custom_components/threadsense/core/`; the repository-root packages are compatibility re-export shims.
 - Added room-wise testing: optional `link_id = room_id` mapping in the config and options flows creates per-room score and occupancy entities. Unmapped links report under `unassigned`; without a mapping the legacy `demo_room` entities are kept. Options changes reload the entry automatically.
 - Simulator scores are now shown per room (marked `simulated: true`) instead of being hidden, so the pipeline can be exercised end to end; they remain unvalidated heuristics.

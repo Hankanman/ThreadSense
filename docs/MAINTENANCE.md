@@ -58,7 +58,7 @@ Copy the previous `custom_components/threadsense` version back and restart. No c
 ## Troubleshooting
 
 - `Invalid handler specified` / flow fails to load: the folder `custom_components/threadsense` is missing `manifest.json` or `config_flow.py`, or a stale `__pycache__` from an older version is present. Delete `__pycache__` directories and restart.
-- Entities stay `unavailable`/`unknown`: expected for the OTBR source (`source_unavailable`) and for rooms without measured links. Unknown is a valid state, not a bug.
+- Entities stay `unavailable`/`unknown`: expected for the OTBR source (`source_unavailable`), for rooms without measured links, and until an empty baseline is captured. Unknown is a valid state, not a bug.
 - After editing options nothing changes: options reload the entry automatically; check **Settings → Devices & services → ThreadSense** for reload errors.
 
 ## Repository checks before shipping a change

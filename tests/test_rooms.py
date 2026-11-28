@@ -101,3 +101,22 @@ def test_structured_rooms_keys_create_entities_without_links():
     from custom_components.threadsense.core.rooms import entity_rooms
     entry = SimpleNamespace(options={"rooms": {"garage": {"threshold": 0.7}}}, data={})
     assert entity_rooms(entry) == ["garage"]
+
+
+def test_empty_option_values_override_stale_setup_data():
+    from types import SimpleNamespace
+    from custom_components.threadsense.core.rooms import entity_rooms, entry_value, room_link_assignments
+    entry = SimpleNamespace(
+        options={"link_rooms": "", "room_areas": [], "rooms": {}, "diagnostics_url": ""},
+        data={"link_rooms": "node = kitchen", "room_areas": ["office"],
+              "rooms": {"garage": {"links": ["node"]}}, "diagnostics_url": "http://old"})
+    assert room_link_assignments(entry) == {}
+    assert entity_rooms(entry) == ["demo_room"]
+    assert entry_value(entry, "diagnostics_url") == ""
+
+
+def test_explicit_unassigned_room_is_not_duplicated():
+    from types import SimpleNamespace
+    from custom_components.threadsense.core.rooms import entity_rooms
+    entry = SimpleNamespace(options={"link_rooms": "node = unassigned"}, data={})
+    assert entity_rooms(entry) == ["unassigned"]

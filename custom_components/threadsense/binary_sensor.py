@@ -43,7 +43,8 @@ class ThreadSenseRoomOccupancy(CoordinatorEntity, BinarySensorEntity):
     def is_on(self):
         data = self.coordinator.data or {}
         room = data.get("rooms", {}).get(self._room_id)
-        if data.get("status") in (None, "source_unavailable") or room is None:
+        if (data.get("status") in (None, "source_unavailable") or room is None
+                or room.label not in ("clear", "occupied")):
             return None
         return room.label == "occupied"
 
