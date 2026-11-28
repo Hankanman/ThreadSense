@@ -1,0 +1,64 @@
+name: Changelog
+
+# Changes add a fragment in changelog.d/ instead of editing CHANGELOG.md,
+# so parallel pull requests never conflict over the changelog. After every
+# push to main (merged PR or direct commit) the fragments are folded into
+# CHANGELOG.md automatically. See changelog.d/README.md.
+
+on:
+  push:
+    branches: [main]
+    paths: ["changelog.d/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check-pr:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Changelog entries go through fragments
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          changed="$(git diff --name-only "$BASE...$HEAD")"
+          if grep -qx 'CHANGELOG.md' <<<"$changed"; then
+            echo "::error file=CHANGELOG.md::Do not edit CHANGELOG.md in a pull request. Add a fragment in changelog.d/ instead (see changelog.d/README.md); it is folded in automatically after merge."
+            exit 1
+          fi
+          if ! grep -E '^changelog\.d/.+\.md$' <<<"$changed" | grep -qv '^changelog\.d/README\.md$'; then
+            echo "::warning::No changelog.d/ fragment in this pull request. Add one if the change is user-visible (see changelog.d/README.md)."
+          fi
+
+  assemble:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # Serialise runs so back-to-back merges fold in order without push races.
+    concurrency:
+      group: changelog-assemble
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Fold fragments into CHANGELOG.md
+        run: python3 tools/changelog_fragments.py
+      - name: Commit the updated changelog
+        run: |
+          if [ -z "$(git status --porcelain -- CHANGELOG.md changelog.d)" ]; then
+            echo "No fragments to fold."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898783+github-actions[bot]@users.noreply.github.com"
+          git add -A -- CHANGELOG.md changelog.d
+          git commit -m "chore(changelog): fold changelog.d fragments"
+          git push

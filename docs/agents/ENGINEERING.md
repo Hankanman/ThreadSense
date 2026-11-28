@@ -8,6 +8,7 @@
 6. Self-learning updates must be bounded, quality-gated and auditable. Never learn a room-empty baseline from a prediction alone.
 7. Add tests covering the failure path and the user-visible state. Keep fixtures synthetic and marked.
 8. Update user documentation, agent docs, config translations and changelog when behavior or configuration changes.
+   Changelog entries go in a `changelog.d/` fragment, never directly in `CHANGELOG.md` (see `changelog.d/README.md`).
 9. Do not add identity/individual tracking or cloud raw-data collection.
 10. Respect the hardware invariant: use only the already-existing Thread network and nodes. Never require extra sensors, beacons, radios, gateways or node relocation. Unsupported networks stay unavailable; do not synthesize measurements.
 11. Room mapping must be backed by measured room sensitivity. HA areas and height/coordinates are metadata, not proof that a link senses that room.
