@@ -21,6 +21,8 @@
 - Added per-room adaptive presence models (`room-presence-v1`): robust median/MAD baselines learned only from eligible samples, explicit user-declared baseline capture via per-room buttons, conservative drift tracking, stale detection and `.storage` persistence with model versioning. Baselines never learn from the model's own label.
 - Rooms can now be selected directly from Home Assistant areas (multi-select) in addition to the link mapping; a single configured room without mapping receives all links.
 - New `button` platform: per-room *Capture baseline* and *Reset model* buttons for commissioning.
+- Upgraded to `room-presence-v2`: optional **occupied reference** calibration alongside the empty baseline (two-point calibration via new *Capture occupied baseline* button), improving occupied/clear separation while never replacing the empty baseline.
+- Options flow is now two-step: global settings, then a per-room *Room setup* step with multi-selects for each room's observer/node links (discovered links suggested, free text allowed) and per-room threshold overrides, stored as structured `rooms` config.
 
 - Constrained the product architecture to diagnostics from the existing Thread network; no added or relocated sensing hardware.
 - Reworked deployment and calibration guidance for capability discovery, area mapping, user-declared empty baselines, and explicit unsupported states.

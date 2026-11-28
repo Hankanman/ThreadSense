@@ -35,6 +35,11 @@
           "room_areas": "Rooms (Home Assistant areas)",
           "auto_baseline": "Auto baseline capture (commissioning shortcut)"
         }
+      },
+      "rooms": {
+        "title": "Room setup",
+        "description": "{room_step_hint}",
+        "data": {}
       }
     }
   }

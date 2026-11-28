@@ -62,14 +62,39 @@ def resolve_link_room(link_id: str, mapping: dict[str, str]) -> str | None:
     return best[1] if best else None
 
 
-def _configured_rooms(entry) -> set[str]:
-    """Room ids explicitly configured via link mapping or HA area selection."""
+def _room_configs(entry) -> dict:
+    raw = entry.options.get("rooms") or entry.data.get("rooms") or {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def room_link_assignments(entry) -> dict[str, str]:
+    """Merged ``link_key -> room_id`` map.
+
+    Sources: the free-text ``link_rooms`` mapping plus structured per-room
+    configs (``options["rooms"][room_id]["links"]``). Structured entries win
+    over the text mapping for the same key.
+    """
     mapping = parse_link_room_map(
         entry.options.get("link_rooms") or entry.data.get("link_rooms"))
+    for room_id, cfg in _room_configs(entry).items():
+        if not isinstance(cfg, dict):
+            continue
+        rid = normalize_room_id(str(room_id))
+        for key in cfg.get("links") or []:
+            mapping[str(key)] = rid
+    return mapping
+
+
+def _configured_rooms(entry) -> set[str]:
+    """Room ids explicitly configured via rooms config, areas or link mapping."""
+    mapping = room_link_assignments(entry)
     areas = entry.options.get("room_areas") or entry.data.get("room_areas") or []
     if isinstance(areas, str):
         areas = [areas]
-    return set(mapping.values()) | {normalize_room_id(str(a)) for a in areas}
+    room_keys = {normalize_room_id(str(k)) for k in _room_configs(entry)}
+    return (set(mapping.values())
+            | {normalize_room_id(str(a)) for a in areas}
+            | room_keys)
 
 
 def configured_room_ids(entry) -> list[str]:
@@ -85,13 +110,12 @@ def entity_rooms(entry) -> list[str]:
     ``unassigned`` is added whenever links could fall outside the configured
     rooms; without any configuration the legacy ``demo_room`` is kept.
     """
-    mapping = parse_link_room_map(
-        entry.options.get("link_rooms") or entry.data.get("link_rooms"))
+    mapping = room_link_assignments(entry)
     rooms = _configured_rooms(entry)
     if not rooms:
         return ["demo_room"]
     result = sorted(rooms)
-    # With several configured rooms (or any explicit link mapping) unmapped
+    # With several configured rooms (or any explicit link assignment) unmapped
     # links need a visible home; a single room with no mapping takes all links.
     if mapping or len(result) > 1:
         result.append("unassigned")

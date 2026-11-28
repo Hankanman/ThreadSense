@@ -1,11 +1,16 @@
-"""Per-room presence model: adaptive baseline + robust deviation scoring.
+"""Per-room presence model: adaptive baselines + robust deviation scoring.
 
-Heuristic, versioned and Home-Assistant-free. The model learns a baseline
-distribution of the room aggregate score only from *eligible* samples
-(explicit baseline capture or conservative sub-median drift tracking) and
-scores occupancy as a robust z-deviation mapped through a logistic squash.
-It never learns from its own label and never fabricates data: without enough
-baseline it reports ``learning``/``unknown``.
+Heuristic, versioned and Home-Assistant-free. The model learns robust
+baseline distributions (median + MAD) of the room aggregate score:
+
+- an *empty* baseline, collected during explicit user-declared capture or
+  conservative sub-median drift tracking,
+- an optional *occupied* reference, collected only through an explicit
+  user-declared capture while the room is occupied.
+
+Scoring compares the current value against whichever references exist.
+It never learns from its own label and never fabricates data: without
+enough baseline it reports ``learning``/``unknown``.
 """
 from __future__ import annotations
 
@@ -13,11 +18,12 @@ from collections import deque
 from dataclasses import dataclass, field
 import math
 
-MODEL_VERSION = "room-presence-v1"
+MODEL_VERSION = "room-presence-v2"
 DEFAULT_BASELINE_WINDOW = 120
 DEFAULT_MIN_BASELINE = 30
 DEFAULT_QUALITY_GATE = 0.5
 DEFAULT_STALE_AFTER = 10
+_EPS = 0.02
 
 
 def _median(values) -> float | None:
@@ -35,17 +41,20 @@ def _robust_stats(values) -> tuple[float | None, float | None]:
     med = _median(values)
     if med is None:
         return None, None
-    mad = _median([abs(v - med) for v in values])
-    return med, mad
+    return med, _median([abs(v - med) for v in values])
+
+
+def _dist(value: float, med: float, mad: float | None) -> float:
+    return abs(value - med) / max(1.4826 * (mad or 0.0), _EPS)
 
 
 @dataclass
 class RoomPresenceModel:
-    """One adaptive baseline per room.
+    """One adaptive baseline pair per room.
 
-    States: ``learning`` (too few baseline samples), ``capturing`` (user
-    declared the room empty; collecting baseline now), ``ready`` and
-    ``stale`` (no eligible samples for a while).
+    ``state`` lifecycle: ``learning`` → ``ready`` → ``stale`` (recovers on the
+    next eligible sample). ``capture_kind`` selects which reference a running
+    capture fills (``empty`` or ``occupied``).
     """
 
     room_id: str
@@ -55,39 +64,47 @@ class RoomPresenceModel:
     threshold: float = 0.55
     stale_after: int = DEFAULT_STALE_AFTER
     state: str = "learning"
+    capture_kind: str = "empty"
     last_reason: str = "init"
     _baseline: deque = field(default_factory=deque, repr=False)
+    _occupied: deque = field(default_factory=deque, repr=False)
     _capture_remaining: int = 0
     _ineligible_streak: int = 0
 
     def __post_init__(self) -> None:
-        if self._baseline.maxlen != self.baseline_window:
-            self._baseline = deque(self._baseline, maxlen=self.baseline_window)
+        for attr in ("_baseline", "_occupied"):
+            dq = getattr(self, attr)
+            if dq.maxlen != self.baseline_window:
+                setattr(self, attr, deque(dq, maxlen=self.baseline_window))
 
-    # -- baseline control -------------------------------------------------
+    # -- calibration control ---------------------------------------------------
 
-    def request_capture(self) -> None:
-        """Start a user-declared known-empty baseline window."""
+    def request_capture(self, kind: str = "empty") -> None:
+        """Start a user-declared calibration window.
+
+        ``kind="empty"``: room must be empty. ``kind="occupied"``: someone must
+        be present. Both are explicit user declarations, never automatic.
+        """
+        if kind not in ("empty", "occupied"):
+            kind = "empty"
         self.state = "capturing"
+        self.capture_kind = kind
         self._capture_remaining = self.min_baseline
-        self.last_reason = "capture_requested"
+        self.last_reason = f"{kind}_capture_requested"
 
     def reset(self) -> None:
         self._baseline.clear()
+        self._occupied.clear()
         self._capture_remaining = 0
         self._ineligible_streak = 0
         self.state = "learning"
+        self.capture_kind = "empty"
         self.last_reason = "reset"
 
-    # -- scoring ------------------------------------------------------------
+    # -- scoring -----------------------------------------------------------------
 
     def update(self, value: float | None, *, eligible: bool) -> dict:
-        """Fold one room score sample in and return the model output.
-
-        ``value`` is the room aggregate probability (0..1) or ``None`` when
-        no usable link features exist. ``eligible`` marks fresh,
-        sufficiently high-quality measured input.
-        """
+        """Fold one room score sample in and return the model output."""
         if value is None or not eligible:
             self._ineligible_streak += 1
             if self.state == "ready" and self._ineligible_streak >= self.stale_after:
@@ -100,9 +117,14 @@ class RoomPresenceModel:
         if self.state == "stale":
             self.state = "ready"
             self.last_reason = "recovered_eligible_samples"
-        capturing = self.state == "capturing"
-        if capturing or len(self._baseline) < self.min_baseline:
-            self._learn(value, finalize=capturing)
+
+        if self.state == "capturing":
+            self._capture_sample(value)
+        elif len(self._baseline) < self.min_baseline:
+            self._append_baseline(value)
+            if len(self._baseline) >= self.min_baseline:
+                self.state = "ready"
+                self.last_reason = "baseline_ready"
         elif self.state == "ready":
             self._drift_track(value)
 
@@ -112,41 +134,49 @@ class RoomPresenceModel:
         if self.state == "stale":
             return self._result(None, "unknown", "unavailable", "stale",
                                 ("stale_no_eligible_samples",))
+        return self._score(value)
 
-        med, mad = _robust_stats(self._baseline)
-        if med is None:
-            return self._result(None, "unknown", "unavailable", self._public_state(),
-                                ("baseline_empty",))
-        z = (value - med) / max(1.4826 * (mad or 0.0), 0.02)
-        probability = 1.0 / (1.0 + math.exp(-(z - 1.0)))
-        probability = round(min(0.99, max(0.01, probability)), 4)
-        label = "occupied" if probability >= self.threshold else "clear"
-        return self._result(probability, label, "model_v1_heuristic", "ready",
-                            ("room_presence_model", MODEL_VERSION))
+    def _capture_sample(self, value: float) -> None:
+        target = self._occupied if self.capture_kind == "occupied" else self._baseline
+        target.append(value)
+        self._capture_remaining -= 1
+        if self._capture_remaining <= 0:
+            enough_empty = len(self._baseline) >= self.min_baseline
+            self.state = "ready" if (self.capture_kind == "empty" or enough_empty) else "learning"
+            self.last_reason = f"{self.capture_kind}_capture_complete"
+            self.capture_kind = "empty"
 
-    def _learn(self, value: float, *, finalize: bool) -> None:
+    def _append_baseline(self, value: float) -> None:
         self._baseline.append(value)
-        if finalize:
-            self._capture_remaining -= 1
-            if self._capture_remaining <= 0:
-                self.state = "ready"
-                self.last_reason = "baseline_capture_complete"
-        elif len(self._baseline) >= self.min_baseline and self.state != "capturing":
-            self.state = "ready"
-            self.last_reason = "baseline_ready"
 
     def _drift_track(self, value: float) -> None:
-        """Only clearly sub-median samples may update a ready baseline.
-
-        This is deliberately conservative: values near or above the baseline
-        median are never learned, so occupied periods cannot become baseline.
-        """
+        """Only clearly sub-median samples may update a ready baseline."""
         med, mad = _robust_stats(self._baseline)
         if med is None:
             return
-        z = (value - med) / max(1.4826 * (mad or 0.0), 0.02)
-        if z <= 0.5:
+        if _dist(value, med, mad) <= 0.5:
             self._baseline.append(value)
+
+    def _score(self, value: float) -> dict:
+        med_e, mad_e = _robust_stats(self._baseline)
+        if med_e is None:
+            return self._result(None, "unknown", "unavailable", self._public_state(),
+                                ("baseline_empty",))
+        evidence = ["room_presence_model", MODEL_VERSION]
+        if len(self._occupied) >= self.min_baseline:
+            med_o, mad_o = _robust_stats(self._occupied)
+            d_empty = _dist(value, med_e, mad_e)
+            d_occ = _dist(value, med_o, mad_o) if med_o is not None else 1e9
+            # Closer to the occupied reference than to the empty baseline
+            # pushes the score up; equal distance sits at ~0.5.
+            z = (d_empty - d_occ) * 0.75
+            evidence.append("occupied_reference")
+        else:
+            z = (value - med_e) / max(1.4826 * (mad_e or 0.0), _EPS) - 1.0
+        probability = 1.0 / (1.0 + math.exp(-z))
+        probability = round(min(0.99, max(0.01, probability)), 4)
+        label = "occupied" if probability >= self.threshold else "clear"
+        return self._result(probability, label, "model_v2_calibrated", "ready", tuple(evidence))
 
     def _public_state(self) -> str:
         return self.state
@@ -157,18 +187,30 @@ class RoomPresenceModel:
                 "model_state": model_state, "model_version": MODEL_VERSION,
                 "evidence": evidence}
 
-    # -- persistence ---------------------------------------------------------
+    # -- properties --------------------------------------------------------------
+
+    @property
+    def occupied_reference_ready(self) -> bool:
+        return len(self._occupied) >= self.min_baseline
+
+    @property
+    def baseline_ready(self) -> bool:
+        return len(self._baseline) >= self.min_baseline
+
+    # -- persistence ----------------------------------------------------------------
 
     def to_dict(self) -> dict:
         return {"version": MODEL_VERSION, "room_id": self.room_id, "state": self.state,
-                "baseline": list(self._baseline), "capture_remaining": self._capture_remaining,
+                "capture_kind": self.capture_kind, "baseline": list(self._baseline),
+                "occupied": list(self._occupied), "capture_remaining": self._capture_remaining,
                 "baseline_window": self.baseline_window, "min_baseline": self.min_baseline,
                 "quality_gate": self.quality_gate, "threshold": self.threshold,
                 "stale_after": self.stale_after, "last_reason": self.last_reason}
 
     @classmethod
     def from_dict(cls, data: dict) -> "RoomPresenceModel":
-        baseline = [float(v) for v in data.get("baseline", []) if isinstance(v, (int, float))]
+        def _vals(key):
+            return [float(v) for v in data.get(key, []) if isinstance(v, (int, float))]
         model = cls(
             room_id=str(data.get("room_id", "room")),
             baseline_window=int(data.get("baseline_window", DEFAULT_BASELINE_WINDOW)),
@@ -177,8 +219,12 @@ class RoomPresenceModel:
             threshold=float(data.get("threshold", 0.55)),
             stale_after=int(data.get("stale_after", DEFAULT_STALE_AFTER)),
             state=str(data.get("state", "learning")),
+            capture_kind=str(data.get("capture_kind", "empty")),
         )
-        model._baseline = deque(baseline[-model.baseline_window:], maxlen=model.baseline_window)
+        model._baseline = deque(_vals("baseline")[-model.baseline_window:],
+                                maxlen=model.baseline_window)
+        model._occupied = deque(_vals("occupied")[-model.baseline_window:],
+                                maxlen=model.baseline_window)
         model._capture_remaining = int(data.get("capture_remaining", 0))
         model.last_reason = str(data.get("last_reason", "restored"))
         return model

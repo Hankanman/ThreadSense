@@ -11,6 +11,7 @@ from .const import (CONF_AUTO_BASELINE, CONF_DIAGNOSTICS_URL, CONF_LINK_ROOMS,
                     CONF_OCCUPIED_THRESHOLD, CONF_ROOM_AREAS, CONF_SCAN_INTERVAL,
                     CONF_SIMULATOR_SCENARIO, CONF_SOURCE, DEFAULT_SCAN_INTERVAL,
                     DOMAIN, MAX_SCAN_INTERVAL, MIN_SCAN_INTERVAL)
+from .core.rooms import normalize_room_id, parse_link_room_map
 
 SCENARIOS = ["empty", "static_presence", "movement", "interference", "drift"]
 SOURCES = ["simulator", "thread_neighbor_feed", "thread_diagnostic_preview"]
@@ -88,13 +89,16 @@ class ThreadSenseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class ThreadSenseOptionsFlow(config_entries.OptionsFlow):
+    """Two-step options flow: global settings, then per-room device/threshold setup."""
+
     def _value(self, key, default=None):
         return (self.config_entry.options.get(key)
                 or self.config_entry.data.get(key) or default)
 
     async def async_step_init(self, user_input=None):
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            self._pending_global = user_input
+            return await self.async_step_rooms()
         return self.async_show_form(step_id="init", data_schema=vol.Schema({
             vol.Optional(CONF_SIMULATOR_SCENARIO,
                          default=self._value(CONF_SIMULATOR_SCENARIO, "movement")):
@@ -109,3 +113,82 @@ class ThreadSenseOptionsFlow(config_entries.OptionsFlow):
         }), description_placeholders={
             "link_rooms_hint": _LINK_ROOMS_HINT,
             "feed_url_hint": _FEED_URL_HINT})
+
+    # -- per-room step ---------------------------------------------------------
+
+    def _pending(self) -> dict:
+        return getattr(self, "_pending_global", {}) or {}
+
+    def _room_ids(self) -> list[str]:
+        """Union of rooms from the pending form, existing config and text mapping."""
+        pending = self._pending()
+        rooms: set[str] = set()
+        for area in pending.get(CONF_ROOM_AREAS) or self._value(CONF_ROOM_AREAS, []) or []:
+            rooms.add(normalize_room_id(str(area)))
+        existing = self.config_entry.options.get("rooms") or self.config_entry.data.get("rooms") or {}
+        if isinstance(existing, dict):
+            rooms.update(normalize_room_id(str(k)) for k in existing)
+        text = pending.get(CONF_LINK_ROOMS) or self._value(CONF_LINK_ROOMS, "") or ""
+        rooms.update(parse_link_room_map(text).values())
+        return sorted(rooms)
+
+    def _known_link_keys(self) -> list[str]:
+        """Discovered link ids plus their observer prefixes, for the selectors."""
+        keys: set[str] = set()
+        coordinator = (self.hass.data.get(DOMAIN, {}) or {}).get(self.config_entry.entry_id)
+        links = ((coordinator.data or {}).get("links") or {}) if coordinator else {}
+        for link_id in links:
+            keys.add(str(link_id))
+            keys.add(str(link_id).split(":", 1)[0])
+        existing = self.config_entry.options.get("rooms") or {}
+        if isinstance(existing, dict):
+            for cfg in existing.values():
+                if isinstance(cfg, dict):
+                    keys.update(str(k) for k in cfg.get("links") or [])
+        return sorted(keys)
+
+    def _existing_room_cfg(self, room_id: str) -> dict:
+        existing = self.config_entry.options.get("rooms") or self.config_entry.data.get("rooms") or {}
+        if isinstance(existing, dict):
+            cfg = existing.get(room_id) or existing.get(normalize_room_id(room_id)) or {}
+            if isinstance(cfg, dict):
+                return cfg
+        return {}
+
+    async def async_step_rooms(self, user_input=None):
+        if user_input is not None:
+            pending = self._pending()
+            data = dict(pending)
+            rooms: dict[str, dict] = {}
+            for room_id in self._room_ids():
+                links = [str(x) for x in (user_input.get(f"links_{room_id}") or [])]
+                threshold = user_input.get(f"thr_{room_id}")
+                cfg: dict = {}
+                if links:
+                    cfg["links"] = links
+                if threshold not in (None, ""):
+                    cfg["threshold"] = float(threshold)
+                if cfg:
+                    rooms[room_id] = cfg
+            data["rooms"] = rooms
+            return self.async_create_entry(title="", data=data)
+
+        room_ids = self._room_ids()
+        if not room_ids:
+            return self.async_create_entry(title="", data=self._pending())
+
+        known = self._known_link_keys()
+        schema_dict = {}
+        for room_id in room_ids:
+            existing = self._existing_room_cfg(room_id)
+            schema_dict[vol.Optional(f"links_{room_id}", default=list(existing.get("links") or []))] = (
+                selector.SelectSelector(selector.SelectSelectorConfig(
+                    options=known, multiple=True, custom_value=True, mode="list")))
+            schema_dict[vol.Optional(f"thr_{room_id}", default=existing.get("threshold"))] = vol.Any(
+                "", None, vol.All(vol.Coerce(float), vol.Range(min=0.3, max=0.9)))
+        return self.async_show_form(step_id="rooms", data_schema=vol.Schema(schema_dict),
+                                    description_placeholders={
+                                        "room_step_hint": (
+                                            "Per room: pick which observer/node names or link "
+                                            "ids feed this room's model (free text allowed), "
+                                            "and optionally override the occupied threshold.")})

@@ -20,7 +20,8 @@ from .const import (CONF_AUTO_BASELINE, CONF_DIAGNOSTICS_URL, CONF_LINK_ROOMS,
                     DOMAIN, MAX_SCAN_INTERVAL, MIN_SCAN_INTERVAL)
 from .core.algorithm import LinkProcessor, aggregate_links
 from .core.model import MODEL_VERSION, RoomPresenceModel
-from .core.rooms import configured_room_ids, parse_link_room_map, resolve_link_room
+from .core.rooms import (configured_room_ids, normalize_room_id,
+                         room_link_assignments)
 from .core.samples import RoomState
 from .core.simulator import generate_scenario
 
@@ -66,9 +67,22 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
         except (TypeError, ValueError):
             return DEFAULT_SCAN_INTERVAL
 
+    def _room_config(self, room_id: str) -> dict:
+        raw = self.entry.options.get("rooms") or self.entry.data.get("rooms") or {}
+        cfg = raw.get(room_id) or raw.get(normalize_room_id(room_id)) or {}
+        return cfg if isinstance(cfg, dict) else {}
+
+    def _room_threshold(self, room_id: str) -> float:
+        raw = self._room_config(room_id).get("threshold")
+        if raw is None:
+            return self._occupied_threshold()
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return self._occupied_threshold()
+
     def _configured_link_rooms(self) -> dict[str, str]:
-        text = self.entry.options.get(CONF_LINK_ROOMS) or self.entry.data.get(CONF_LINK_ROOMS)
-        return parse_link_room_map(text)
+        return room_link_assignments(self.entry)
 
     def _diagnostics_url(self) -> str | None:
         return self.entry.options.get(CONF_DIAGNOSTICS_URL) or self.entry.data.get(CONF_DIAGNOSTICS_URL)
@@ -99,11 +113,13 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
     def _model_for(self, room_id: str) -> RoomPresenceModel:
         model = self.room_models.get(room_id)
         if model is None:
-            model = RoomPresenceModel(room_id=room_id, threshold=self._occupied_threshold())
+            model = RoomPresenceModel(room_id=room_id, threshold=self._room_threshold(room_id))
             self.room_models[room_id] = model
             self._models_dirty = True
-        elif model.threshold != self._occupied_threshold():
-            model.threshold = self._occupied_threshold()
+        else:
+            threshold = self._room_threshold(room_id)
+            if model.threshold != threshold:
+                model.threshold = threshold
         return model
 
     async def _ensure_models_loaded(self) -> None:
@@ -135,9 +151,13 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
         except Exception:  # noqa: BLE001
             _LOGGER.debug("room model store save failed", exc_info=True)
 
-    def request_baseline_capture(self, room_id: str) -> None:
-        """User-declared known-empty window for one room (button action)."""
-        self._model_for(room_id).request_capture()
+    def request_baseline_capture(self, room_id: str, kind: str = "empty") -> None:
+        """User-declared calibration window for one room (button action).
+
+        ``kind="empty"`` requires the room to be empty; ``kind="occupied"``
+        requires someone to be present. Both are explicit declarations.
+        """
+        self._model_for(room_id).request_capture(kind)
         self._models_dirty = True
 
     def reset_room_model(self, room_id: str) -> None:
@@ -145,7 +165,10 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
         self._models_dirty = True
 
     def room_model_states(self) -> dict[str, dict]:
-        return {rid: {"state": m.state, "baseline_samples": len(m._baseline),
+        return {rid: {"state": m.state, "capture_kind": m.capture_kind,
+                      "baseline_samples": len(m._baseline),
+                      "occupied_samples": len(m._occupied),
+                      "occupied_reference": m.occupied_reference_ready,
                       "version": MODEL_VERSION, "last_reason": m.last_reason}
                 for rid, m in self.room_models.items()}
 

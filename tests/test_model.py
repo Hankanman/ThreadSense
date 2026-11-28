@@ -83,3 +83,46 @@ def test_serialization_roundtrip():
     assert m2.threshold == 0.6
     out = m2.update(0.9, eligible=True)
     assert out["label"] == "occupied"
+
+
+def test_occupied_reference_improves_two_point_classification():
+    m = RoomPresenceModel(room_id="r", min_baseline=5, threshold=0.55)
+    m.request_capture("empty")
+    for _ in range(5):
+        m.update(0.02, eligible=True)
+    assert m.state == "ready"
+    # Occupied calibration window.
+    m.request_capture("occupied")
+    for _ in range(5):
+        m.update(0.9, eligible=True)
+    assert m.occupied_reference_ready
+    # Values near the occupied reference must classify occupied even though
+    # they are far above the *empty* baseline too.
+    out = m.update(0.9, eligible=True)
+    assert out["label"] == "occupied"
+    assert "occupied_reference" in out["evidence"]
+    out = m.update(0.02, eligible=True)
+    assert out["label"] == "clear"
+
+
+def test_occupied_capture_does_not_replace_empty_baseline():
+    m = RoomPresenceModel(room_id="r", min_baseline=5)
+    for _ in range(5):
+        m.update(0.02, eligible=True)
+    m.request_capture("occupied")
+    for _ in range(5):
+        m.update(0.9, eligible=True)
+    # Empty baseline must still be intact: mid-range values stay clear-ish,
+    # not instantly occupied.
+    out = m.update(0.4, eligible=True)
+    assert out["model_state"] == "ready"
+
+
+def test_capture_kind_roundtrip():
+    m = RoomPresenceModel(room_id="r", min_baseline=3)
+    m.request_capture("occupied")
+    for _ in range(3):
+        m.update(0.8, eligible=True)
+    m2 = RoomPresenceModel.from_dict(m.to_dict())
+    assert m2.occupied_reference_ready
+    assert len(m2._baseline) == 0  # occupied capture never fills empty baseline

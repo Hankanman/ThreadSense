@@ -9,7 +9,7 @@ Complete walkthrough from zero to room-wise sensing. For update/rollback/uninsta
 3. Delete any `__pycache__` folders inside it.
 4. Restart Home Assistant completely (not only "Reload custom integrations").
 
-Verify: **Settings → Devices & services** shows *ThreadSense RF Shadow Sensing* version **0.4.0**.
+Verify: **Settings → Devices & services** shows *ThreadSense RF Shadow Sensing* version **0.5.0**.
 
 ## 2. Add the integration
 
@@ -73,16 +73,18 @@ The sensing "devices" are the Thread nodes that appear as feed observers. To use
 5. Each room gets three entities: `<room> score` (0–100 %), `<room> state` (`unknown` / `clear` / `occupied`) and `<room> experimental motion`. Unmapped links report under `unassigned`; configured rooms without links stay `unknown` — never faked `clear`.
 6. Tune detection with *Occupied threshold*: the room is `occupied` when the combined link-change probability exceeds it. Lower values detect subtler changes but raise false positives; the score is still an unvalidated heuristic.
 
-## 5. Per-room presence model and baseline commissioning
+## 5. Per-room virtual sensors: devices and calibration
 
-Each room runs its own adaptive model (`room-presence-v1`, an unvalidated heuristic):
+Every room behaves like its own configurable presence sensor:
 
-- **Rooms** come from selected HA areas and/or the link mapping. With exactly one configured room and no link mapping, all links are assigned to it.
-- The model learns a robust baseline (median + MAD) of the room aggregate score and reports `occupied`/`clear`/`unknown` per room. Model state is visible in entity attributes (`model_state`: `learning` / `capturing` / `ready` / `stale`) and in diagnostics (`room_models`, `model_version`).
-- **Explicit commissioning (recommended):** make sure the room is empty, then press the room's **Capture baseline** button. The next `min_baseline` (30) eligible samples become the baseline; the button then shows `ready`. Press **Reset model** to start over. Baselines persist in `.storage/threadsense_room_models` and survive restarts.
+- **Rooms** come from selected HA areas, the link mapping, and per-room configs created in the options flow.
+- **Configure → Room setup** (second options step) shows one section per room: a multi-select of the observer/node names and link ids discovered so far (free text allowed for nodes not yet seen) plus an optional per-room *occupied threshold* override. This decides **which devices feed each room's model**.
+- Per room there are three buttons: **Capture empty baseline** (room empty), **Capture occupied baseline** (someone present) and **Reset model**. Two-point calibration gives the model both reference distributions; with only the empty baseline it falls back to deviation scoring.
+- Occupied calibration is optional but recommended: declare the room occupied for ~30 eligible samples. It never replaces the empty baseline and is stored separately (`occupied_reference` in diagnostics).
+- Model state is visible in entity attributes (`model_state`: `learning` / `capturing` / `ready` / `stale`) and diagnostics (`room_models`, `model_version` = `room-presence-v2`).
 - **Eligibility gates:** only fresh, sufficiently high-quality samples train or score the model; stale/low-quality input freezes learning and eventually marks the room `stale` (honest `unknown`, recovers automatically).
 - Baseline drift tracking is deliberately conservative: only clearly sub-median values may update a ready baseline, so occupied periods can never become the baseline. The model never trains from its own label.
-- *Auto baseline capture* (options) starts the same capture automatically on first eligible data — a commissioning shortcut for demos; prefer the explicit button for real deployments.
+- *Auto baseline capture* (options) starts the empty-baseline capture automatically on first eligible data — a commissioning shortcut for demos; prefer the explicit buttons for real deployments.
 
 ## 6. Verify
 
@@ -96,7 +98,7 @@ Each room runs its own adaptive model (`room-presence-v1`, an unvalidated heuris
 
 | Symptom | Cause / fix |
 | --- | --- |
-| `Invalid handler specified` or HTTP 500 on the config flow | Incomplete/stale copy in `custom_components/threadsense` or old `__pycache__`. Re-copy the whole folder, delete `__pycache__`, full restart. Check version shows 0.4.0. |
+| `Invalid handler specified` or HTTP 500 on the config flow | Incomplete/stale copy in `custom_components/threadsense` or old `__pycache__`. Re-copy the whole folder, delete `__pycache__`, full restart. Check version shows 0.5.0. |
 | Entities `unavailable` | Expected for `thread_diagnostic_preview` (`source_unavailable`) and rooms without links. |
 | Feed entities `unknown` | Feed reachable but no measured rows → `insufficient_thread_diagnostics`; check the URL payload shape. |
 | Room entities not in an HA area | Room id must match the area name (normalized) or area id exactly; assignment is best-effort. |

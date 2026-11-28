@@ -80,3 +80,24 @@ def test_resolve_link_room_colon_prefix_for_nested_observer_ids():
     # Observer ids may themselves contain ':'; a 'observer:sub' key prefixes them.
     assert resolve_link_room("obs:pre:hash1", {"obs:pre": "room"}) == "room"
     assert resolve_link_room("obs:other:hash1", {"obs:pre": "room"}) is None
+
+
+def test_room_link_assignments_merges_structured_rooms_and_text():
+    from types import SimpleNamespace
+    from custom_components.threadsense.core.rooms import room_link_assignments, entity_rooms
+    entry = SimpleNamespace(
+        options={"link_rooms": "node-a = kitchen",
+                 "rooms": {"office": {"links": ["node-b", "node-c:ff"], "threshold": 0.6}}},
+        data={})
+    mapping = room_link_assignments(entry)
+    assert mapping["node-a"] == "kitchen"
+    assert mapping["node-b"] == "office"
+    assert mapping["node-c:ff"] == "office"
+    assert entity_rooms(entry) == ["kitchen", "office", "unassigned"]
+
+
+def test_structured_rooms_keys_create_entities_without_links():
+    from types import SimpleNamespace
+    from custom_components.threadsense.core.rooms import entity_rooms
+    entry = SimpleNamespace(options={"rooms": {"garage": {"threshold": 0.7}}}, data={})
+    assert entity_rooms(entry) == ["garage"]
