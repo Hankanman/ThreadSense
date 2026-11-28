@@ -35,6 +35,24 @@ def test_neighbor_rows_absent_attribute_is_none_and_invalid_rssi_is_missing():
     assert rows[0]["LastRssi"] is None and rows[0]["AverageRssi"] is None
 
 
+def test_out_of_range_lqi_is_missing_and_does_not_abort_other_nodes():
+    reader = MatterNeighborReader()
+    result = reader.poll([MatterNodeSnapshot(1, True, [_row(lqi=300, last=None, avg=None)]),
+                          MatterNodeSnapshot(2, True, [_row(lqi=-1)]),
+                          MatterNodeSnapshot(3, True, [_row(ext=5)])], now=T0)
+    # Node 1's only measurement was invalid, node 2 keeps its RSSI without LQI.
+    assert {s.link_id.split(":")[0] for s in result.samples} == {"matter-2", "matter-3"}
+    assert all(s.lqi is None for s in result.samples if s.link_id.startswith("matter-2"))
+
+
+def test_duplicate_neighbor_rows_do_not_look_changed_every_poll():
+    reader = MatterNeighborReader()
+    node = MatterNodeSnapshot(5, True, [_row(last=-60), _row(last=-70)])
+    assert len(reader.poll([node], now=T0).samples) == 1
+    again = reader.poll([node], now=T0 + timedelta(seconds=5))
+    assert again.samples == []
+
+
 def test_reader_emits_only_changed_rows_but_keeps_unchanged_links_observed():
     reader = MatterNeighborReader()
     node = MatterNodeSnapshot(5, True, [_row()])

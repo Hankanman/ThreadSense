@@ -17,10 +17,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+import logging
 from typing import Any, Iterable
 
 from ..core.samples import SignalSample
 from ..core.thread_diagnostics import parse_neighbor_table
+
+_LOGGER = logging.getLogger(__name__)
 
 MATTER_SOURCE_ID = "matter_thread_diagnostics"
 THREAD_NETWORK_DIAGNOSTICS_CLUSTER = 0x0035
@@ -53,10 +56,10 @@ _CAMEL_TAGS = {
     "lastRssi": 7,
     "frameErrorRate": 8,
 }
-_RSSI_TAGS = {6, 7}
-# OpenThread reports an unknown RSSI as 127; anything outside the plausible
-# radio range is treated as missing rather than measured.
-_RSSI_RANGE = (-150, 20)
+# Numeric fields checked against the ranges ``SignalSample`` accepts, so one
+# malformed row degrades to "missing" instead of raising. OpenThread reports
+# an unknown RSSI as 127, which falls outside the plausible radio range.
+_VALUE_RANGES = {6: (-150, 20), 7: (-150, 20), 5: (0, 255)}
 
 
 def observer_id(node_id: int) -> str:
@@ -95,10 +98,11 @@ def neighbor_rows(value: Any) -> list[dict[str, Any]] | None:
             tag = _tag(key)
             if tag not in _FIELD_NAMES:
                 continue
-            if tag in _RSSI_TAGS and not (
-                    isinstance(raw, (int, float)) and not isinstance(raw, bool)
-                    and _RSSI_RANGE[0] <= raw <= _RSSI_RANGE[1]):
-                raw = None
+            if tag in _VALUE_RANGES:
+                low, high = _VALUE_RANGES[tag]
+                if not (isinstance(raw, (int, float)) and not isinstance(raw, bool)
+                        and low <= raw <= high):
+                    raw = None
             row[_FIELD_NAMES[tag]] = raw
         rows.append(row)
     return rows
@@ -161,9 +165,19 @@ class MatterNeighborReader:
             if rows is None:
                 continue
             result.nodes_with_neighbor_table += 1
-            for sample in parse_neighbor_table(observer_id(node.node_id), rows,
-                                               timestamp=now, source_id=MATTER_SOURCE_ID):
+            try:
+                samples = parse_neighbor_table(observer_id(node.node_id), rows,
+                                               timestamp=now, source_id=MATTER_SOURCE_ID)
+            except (TypeError, ValueError):
+                # One malformed table must not stop sensing for every node.
+                _LOGGER.debug("skipping malformed neighbor table from node %s", node.node_id)
+                continue
+            for sample in samples:
                 link = sample.link_id
+                if link in seen:
+                    # A table listing the same neighbor twice would otherwise
+                    # alternate fingerprints and look "changed" every poll.
+                    continue
                 seen.add(link)
                 fingerprint = _fingerprint(sample)
                 if self._fingerprints.get(link) != fingerprint:
