@@ -5,10 +5,12 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_NAME
 from homeassistant.core import callback
+from homeassistant.helpers import selector
 
-from .const import (CONF_DIAGNOSTICS_URL, CONF_LINK_ROOMS, CONF_OCCUPIED_THRESHOLD,
-                    CONF_SCAN_INTERVAL, CONF_SIMULATOR_SCENARIO, CONF_SOURCE,
-                    DEFAULT_SCAN_INTERVAL, DOMAIN, MAX_SCAN_INTERVAL, MIN_SCAN_INTERVAL)
+from .const import (CONF_AUTO_BASELINE, CONF_DIAGNOSTICS_URL, CONF_LINK_ROOMS,
+                    CONF_OCCUPIED_THRESHOLD, CONF_ROOM_AREAS, CONF_SCAN_INTERVAL,
+                    CONF_SIMULATOR_SCENARIO, CONF_SOURCE, DEFAULT_SCAN_INTERVAL,
+                    DOMAIN, MAX_SCAN_INTERVAL, MIN_SCAN_INTERVAL)
 
 SCENARIOS = ["empty", "static_presence", "movement", "interference", "drift"]
 SOURCES = ["simulator", "thread_neighbor_feed", "thread_diagnostic_preview"]
@@ -67,6 +69,8 @@ class ThreadSenseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             vol.Optional(CONF_SIMULATOR_SCENARIO, default="movement"): vol.In(SCENARIOS),
             _opt(CONF_DIAGNOSTICS_URL, default=""): str,
             _opt(CONF_LINK_ROOMS, default=""): str,
+            _opt(CONF_ROOM_AREAS, default=[]): selector.AreaSelector(
+                selector.AreaSelectorConfig(multiple=True)),
             _scan_interval_key(DEFAULT_SCAN_INTERVAL): _SCAN_INTERVAL_VALUE,
             _opt(CONF_OCCUPIED_THRESHOLD, default=0.55): _OCCUPIED_THRESHOLD_VALUE,
         })
@@ -97,6 +101,9 @@ class ThreadSenseOptionsFlow(config_entries.OptionsFlow):
                 vol.In(SCENARIOS),
             _opt(CONF_DIAGNOSTICS_URL, default=self._value(CONF_DIAGNOSTICS_URL, "")): str,
             _opt(CONF_LINK_ROOMS, default=self._value(CONF_LINK_ROOMS, "")): str,
+            _opt(CONF_ROOM_AREAS, default=self._value(CONF_ROOM_AREAS, [])): selector.AreaSelector(
+                selector.AreaSelectorConfig(multiple=True)),
+            _opt(CONF_AUTO_BASELINE, default=bool(self._value(CONF_AUTO_BASELINE, False))): bool,
             _scan_interval_key(self._value(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)): _SCAN_INTERVAL_VALUE,
             _opt(CONF_OCCUPIED_THRESHOLD, default=self._value(CONF_OCCUPIED_THRESHOLD, 0.55)): _OCCUPIED_THRESHOLD_VALUE,
         }), description_placeholders={

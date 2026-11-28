@@ -3,20 +3,24 @@ from __future__ import annotations
 
 from datetime import timedelta
 import logging
+import time
 
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .collectors.neighbors import parse_feed_payload
 from .collectors.otbr import OTBRDiagnosticCollector
-from .const import (CONF_DIAGNOSTICS_URL, CONF_LINK_ROOMS, CONF_OCCUPIED_THRESHOLD,
-                    CONF_SCAN_INTERVAL, CONF_SIMULATOR_SCENARIO, CONF_SOURCE,
-                    DEFAULT_SCAN_INTERVAL, DOMAIN, MAX_SCAN_INTERVAL, MIN_SCAN_INTERVAL)
+from .const import (CONF_AUTO_BASELINE, CONF_DIAGNOSTICS_URL, CONF_LINK_ROOMS,
+                    CONF_OCCUPIED_THRESHOLD, CONF_SCAN_INTERVAL,
+                    CONF_SIMULATOR_SCENARIO, CONF_SOURCE, DEFAULT_SCAN_INTERVAL,
+                    DOMAIN, MAX_SCAN_INTERVAL, MIN_SCAN_INTERVAL)
 from .core.algorithm import LinkProcessor, aggregate_links
-from .core.rooms import parse_link_room_map, resolve_link_room
+from .core.model import MODEL_VERSION, RoomPresenceModel
+from .core.rooms import configured_room_ids, parse_link_room_map, resolve_link_room
 from .core.samples import RoomState
 from .core.simulator import generate_scenario
 
@@ -27,6 +31,9 @@ _LOGGER = logging.getLogger(__name__)
 UNASSIGNED_ROOM = "unassigned"
 FEED_SOURCE = "thread_neighbor_feed"
 FEED_TIMEOUT = aiohttp.ClientTimeout(total=10)
+MODEL_STORE_KEY = f"{DOMAIN}_room_models"
+MODEL_STORE_VERSION = 1
+MODEL_SAVE_INTERVAL = 30.0
 
 
 class ThreadSenseCoordinator(DataUpdateCoordinator):
@@ -43,6 +50,13 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
         self.simulation_scenario = None
         self.links = {}
         self.link_rooms = self._configured_link_rooms()
+        self.room_models: dict[str, RoomPresenceModel] = {}
+        self._model_store = Store(hass, MODEL_STORE_VERSION, MODEL_STORE_KEY)
+        self._models_loaded = False
+        self._models_dirty = False
+        self._last_model_save = 0.0
+
+    # -- configuration -------------------------------------------------------
 
     @staticmethod
     def _scan_interval(entry: ConfigEntry) -> int:
@@ -59,15 +73,6 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
     def _diagnostics_url(self) -> str | None:
         return self.entry.options.get(CONF_DIAGNOSTICS_URL) or self.entry.data.get(CONF_DIAGNOSTICS_URL)
 
-    def _effective_link_rooms(self) -> dict[str, str]:
-        """Resolve every observed link to a room (exact, observer or prefix match)."""
-        rooms: dict[str, str] = {}
-        has_mapping = bool(self.link_rooms)
-        for link_id in self.links:
-            room = resolve_link_room(link_id, self.link_rooms)
-            rooms[link_id] = room or (UNASSIGNED_ROOM if has_mapping else "demo_room")
-        return rooms
-
     def _occupied_threshold(self) -> float:
         raw = self.entry.options.get(CONF_OCCUPIED_THRESHOLD) or self.entry.data.get(CONF_OCCUPIED_THRESHOLD, 0.55)
         try:
@@ -75,16 +80,122 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
         except (TypeError, ValueError):
             return 0.55
 
+    def _auto_baseline(self) -> bool:
+        return bool(self.entry.options.get(CONF_AUTO_BASELINE)
+                    or self.entry.data.get(CONF_AUTO_BASELINE))
+
+    def _configured_room_ids(self) -> list[str]:
+        return configured_room_ids(self.entry)
+
+    def _fallback_room(self) -> str:
+        """Room receiving links when nothing maps them."""
+        rooms = self._configured_room_ids()
+        if self.link_rooms:
+            return UNASSIGNED_ROOM
+        return rooms[0] if len(rooms) == 1 else UNASSIGNED_ROOM
+
+    # -- room model management -----------------------------------------------
+
+    def _model_for(self, room_id: str) -> RoomPresenceModel:
+        model = self.room_models.get(room_id)
+        if model is None:
+            model = RoomPresenceModel(room_id=room_id, threshold=self._occupied_threshold())
+            self.room_models[room_id] = model
+            self._models_dirty = True
+        elif model.threshold != self._occupied_threshold():
+            model.threshold = self._occupied_threshold()
+        return model
+
+    async def _ensure_models_loaded(self) -> None:
+        if self._models_loaded:
+            return
+        self._models_loaded = True
+        try:
+            data = await self._model_store.async_load()
+        except Exception:  # noqa: BLE001 - corrupt store must not break sensing
+            _LOGGER.warning("room model store unreadable; starting fresh", exc_info=True)
+            return
+        for room_id, model_data in (data or {}).get("models", {}).items():
+            if isinstance(model_data, dict):
+                try:
+                    self.room_models[str(room_id)] = RoomPresenceModel.from_dict(model_data)
+                except (TypeError, ValueError):
+                    _LOGGER.debug("skipping malformed stored model for %s", room_id)
+
+    async def _maybe_save_models(self) -> None:
+        now = time.monotonic()
+        if not self._models_dirty or now - self._last_model_save < MODEL_SAVE_INTERVAL:
+            return
+        self._last_model_save = now
+        payload = {"version": MODEL_STORE_VERSION,
+                   "models": {rid: m.to_dict() for rid, m in self.room_models.items()}}
+        try:
+            await self._model_store.async_save(payload)
+            self._models_dirty = False
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("room model store save failed", exc_info=True)
+
+    def request_baseline_capture(self, room_id: str) -> None:
+        """User-declared known-empty window for one room (button action)."""
+        self._model_for(room_id).request_capture()
+        self._models_dirty = True
+
+    def reset_room_model(self, room_id: str) -> None:
+        self._model_for(room_id).reset()
+        self._models_dirty = True
+
+    def room_model_states(self) -> dict[str, dict]:
+        return {rid: {"state": m.state, "baseline_samples": len(m._baseline),
+                      "version": MODEL_VERSION, "last_reason": m.last_reason}
+                for rid, m in self.room_models.items()}
+
+    # -- link/room resolution -------------------------------------------------
+
+    def _effective_link_rooms(self) -> dict[str, str]:
+        """Resolve every observed link to a room (exact, observer or prefix match)."""
+        rooms: dict[str, str] = {}
+        fallback = self._fallback_room()
+        for link_id in self.links:
+            room = resolve_link_room(link_id, self.link_rooms)
+            rooms[link_id] = room or fallback
+        return rooms
+
     def _aggregate_rooms(self, link_rooms: dict[str, str]) -> dict[str, RoomState]:
         """Aggregate links and emit an explicit unknown state per configured room."""
         rooms = aggregate_links(self.links.values(), link_rooms,
                                 occupied_threshold=self._occupied_threshold())
-        configured = set(link_rooms.values()) | set(self.link_rooms.values())
+        configured = set(link_rooms.values()) | set(self._configured_room_ids())
         for room_id in configured:
             if room_id not in rooms:
                 rooms[room_id] = RoomState(room_id, None, "unknown", "unavailable", 0, 0.0,
                                            None, ("no_links_assigned",))
         return rooms
+
+    def _apply_room_models(self, raw_rooms: dict[str, RoomState], *, eligible: bool) -> dict[str, RoomState]:
+        """Pass each room's aggregate score through its presence model."""
+        result: dict[str, RoomState] = {}
+        for room_id, raw in raw_rooms.items():
+            model = self._model_for(room_id)
+            value = raw.probability if raw else None
+            quality = raw.data_quality if raw else 0.0
+            sample_eligible = eligible and value is not None and quality >= model.quality_gate
+            if self._auto_baseline() and model.state == "learning" and sample_eligible:
+                model.request_capture()
+                self._models_dirty = True
+            out = model.update(value, eligible=sample_eligible)
+            result[room_id] = RoomState(
+                room_id=room_id,
+                probability=out["probability"],
+                label=out["label"],
+                confidence=out["confidence"],
+                link_count=raw.link_count if raw else 0,
+                data_quality=quality,
+                updated_at=raw.updated_at if raw else None,
+                evidence=tuple(out["evidence"]) + (("model_state:" + out["model_state"]),),
+            )
+        return result
+
+    # -- sources ----------------------------------------------------------------
 
     @staticmethod
     def _unavailable(diagnostic: str, **extra) -> dict:
@@ -93,16 +204,20 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
                 "diagnostic": diagnostic, "collector_available": False, "simulated": False, **extra}
 
     async def _async_update_data(self):
+        await self._ensure_models_loaded()
         # Options may change the room mapping or feed URL; re-read each cycle.
         self.link_rooms = self._configured_link_rooms()
         source = self.entry.data.get(CONF_SOURCE, "simulator")
         if source == "simulator":
-            return await self._update_simulator()
-        if source == FEED_SOURCE:
-            return await self._update_feed()
-        status = await self.collector.async_status()
-        return self._unavailable(status.message, source="otbr_diagnostic",
-                                 collector_available=status.available)
+            data = await self._update_simulator()
+        elif source == FEED_SOURCE:
+            data = await self._update_feed()
+        else:
+            status = await self.collector.async_status()
+            return self._unavailable(status.message, source="otbr_diagnostic",
+                                     collector_available=status.available)
+        await self._maybe_save_models()
+        return data
 
     async def _update_simulator(self) -> dict:
         scenario = self.entry.options.get(CONF_SIMULATOR_SCENARIO,
@@ -119,7 +234,8 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
         state = self.processor.add(sample)
         self.links[state.link_id] = state
         link_rooms = self._effective_link_rooms()
-        rooms = self._aggregate_rooms(link_rooms)
+        raw_rooms = self._aggregate_rooms(link_rooms)
+        rooms = self._apply_room_models(raw_rooms, eligible=True)
         return {"source": "simulator", "status": "simulated", "sample": sample,
                 "links": dict(self.links), "rooms": rooms, "link_rooms": link_rooms,
                 "data_quality": 0.0, "diagnostic": "Synthetic data only; not a real RF motion detector",
@@ -146,7 +262,8 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
             state = self.processor.add(sample)
             self.links[state.link_id] = state
         link_rooms = self._effective_link_rooms()
-        rooms = self._aggregate_rooms(link_rooms)
+        raw_rooms = self._aggregate_rooms(link_rooms)
+        rooms = self._apply_room_models(raw_rooms, eligible=True)
         quality = sum(s.quality for s in self.links.values()) / max(len(self.links), 1)
         return {"source": FEED_SOURCE, "status": "measured", "sample": samples[-1],
                 "links": dict(self.links), "rooms": rooms, "link_rooms": link_rooms,
@@ -164,5 +281,7 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
             "sample_count": sum(s.sample_count for s in data.get("links", {}).values()),
             "link_room_mapping": data.get("link_rooms", {}),
             "feed_configured": bool(self._diagnostics_url()),
+            "room_models": self.room_model_states(),
+            "model_version": MODEL_VERSION,
             "signal_values_included": False,
         }

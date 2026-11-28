@@ -18,6 +18,9 @@
 - Room mapping now accepts observer/node names and `observer:` prefixes in addition to full link ids, so rooms can be assigned to the Thread devices already placed in them without knowing hashed link ids.
 - Added a per-room tri-state `state` sensor (`unknown`/`clear`/`occupied`) alongside score and motion entities; configured rooms without links report `unknown` explicitly instead of disappearing.
 - Added a configurable `occupied_threshold` option (0.3–0.9, default 0.55) controlling the occupied/clear decision.
+- Added per-room adaptive presence models (`room-presence-v1`): robust median/MAD baselines learned only from eligible samples, explicit user-declared baseline capture via per-room buttons, conservative drift tracking, stale detection and `.storage` persistence with model versioning. Baselines never learn from the model's own label.
+- Rooms can now be selected directly from Home Assistant areas (multi-select) in addition to the link mapping; a single configured room without mapping receives all links.
+- New `button` platform: per-room *Capture baseline* and *Reset model* buttons for commissioning.
 
 - Constrained the product architecture to diagnostics from the existing Thread network; no added or relocated sensing hardware.
 - Reworked deployment and calibration guidance for capability discovery, area mapping, user-declared empty baselines, and explicit unsupported states.

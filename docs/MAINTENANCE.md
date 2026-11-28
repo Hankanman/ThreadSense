@@ -8,6 +8,7 @@ How to install, update, verify and remove the Home Assistant integration without
 | --- | --- | --- |
 | `custom_components/threadsense/` | Integration code (read-only at runtime) | Overwritten on update; keep a copy of the previous version for rollback |
 | `.storage/core.config_entries` | One config entry per ThreadSense setup | Standard HA mechanism; remove via UI, do not edit by hand |
+| `.storage/threadsense_room_models` | Per-room presence-model baselines (versioned, small) | Delete to reset all learned baselines; entry deletion does not remove it automatically — delete manually on uninstall if desired |
 | Entity registry / states | Sensors and binary sensors under the ThreadSense device | Removed automatically when the entry is deleted |
 | Diagnostics | Redacted payload only (`signal_values_included: false`) | No raw RF values or secrets are included |
 

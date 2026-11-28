@@ -62,16 +62,37 @@ def resolve_link_room(link_id: str, mapping: dict[str, str]) -> str | None:
     return best[1] if best else None
 
 
+def _configured_rooms(entry) -> set[str]:
+    """Room ids explicitly configured via link mapping or HA area selection."""
+    mapping = parse_link_room_map(
+        entry.options.get("link_rooms") or entry.data.get("link_rooms"))
+    areas = entry.options.get("room_areas") or entry.data.get("room_areas") or []
+    if isinstance(areas, str):
+        areas = [areas]
+    return set(mapping.values()) | {normalize_room_id(str(a)) for a in areas}
+
+
+def configured_room_ids(entry) -> list[str]:
+    """Explicitly configured room ids, or ``['demo_room']`` when none exist."""
+    rooms = _configured_rooms(entry)
+    return sorted(rooms) if rooms else ["demo_room"]
+
+
 def entity_rooms(entry) -> list[str]:
     """Ordered room ids that should get entities for a config entry.
 
-    With no mapping configured the legacy single ``demo_room`` is kept so
-    existing entries keep working. With a mapping, every configured room plus
-    ``unassigned`` (for links without a room) gets entities.
+    Rooms come from the link mapping values and the selected HA areas.
+    ``unassigned`` is added whenever links could fall outside the configured
+    rooms; without any configuration the legacy ``demo_room`` is kept.
     """
     mapping = parse_link_room_map(
         entry.options.get("link_rooms") or entry.data.get("link_rooms"))
-    if not mapping:
+    rooms = _configured_rooms(entry)
+    if not rooms:
         return ["demo_room"]
-    rooms = sorted(set(mapping.values()))
-    return rooms + ["unassigned"]
+    result = sorted(rooms)
+    # With several configured rooms (or any explicit link mapping) unmapped
+    # links need a visible home; a single room with no mapping takes all links.
+    if mapping or len(result) > 1:
+        result.append("unassigned")
+    return result

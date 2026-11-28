@@ -11,7 +11,8 @@
           "diagnostics_url": "Diagnostics feed URL",
           "link_rooms": "Link to room mapping (optional)",
           "scan_interval": "Scan interval (seconds)",
-          "occupied_threshold": "Occupied threshold (0.3-0.9)"
+          "occupied_threshold": "Occupied threshold (0.3-0.9)",
+          "room_areas": "Rooms (Home Assistant areas)"
         }
       }
     },
@@ -30,7 +31,9 @@
           "diagnostics_url": "Diagnostics feed URL",
           "link_rooms": "Link to room mapping",
           "scan_interval": "Scan interval (seconds)",
-          "occupied_threshold": "Occupied threshold (0.3-0.9)"
+          "occupied_threshold": "Occupied threshold (0.3-0.9)",
+          "room_areas": "Rooms (Home Assistant areas)",
+          "auto_baseline": "Auto baseline capture (commissioning shortcut)"
         }
       }
     }
