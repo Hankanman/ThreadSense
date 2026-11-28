@@ -1,13 +1,18 @@
 """Home Assistant-facing integration checks that do not need a live HA instance."""
+from ipaddress import IPv4Address
 from types import SimpleNamespace
 
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.threadsense.binary_sensor import ThreadSenseRoomOccupancy
-from custom_components.threadsense.config_flow import ThreadSenseOptionsFlow
+from custom_components.threadsense.config_flow import (
+    ThreadSenseConfigFlow,
+    ThreadSenseOptionsFlow,
+)
 from custom_components.threadsense.coordinator import ThreadSenseCoordinator
 from custom_components.threadsense.core.samples import RoomState
+from custom_components.threadsense.sensor import ThreadSenseRoomStateSensor
 
 
 def _entry(**overrides):
@@ -94,6 +99,20 @@ def test_occupancy_binary_sensor_preserves_unknown():
         assert entity.is_on is expected
 
 
+def test_room_state_sensor_is_enum_typed_for_current_ha():
+    # HA requires sensors with `options` to use the enum device class;
+    # without it entity setup fails with "missing the enum device class".
+    entry = _entry()
+    coordinator = SimpleNamespace(
+        data={"status": "simulated", "rooms": {}, "simulated": True},
+        async_add_listener=lambda *_args, **_kwargs: None,
+    )
+    entity = ThreadSenseRoomStateSensor(coordinator, entry, "kitchen")
+    assert entity._attr_device_class is not None
+    assert entity._attr_device_class.value == "enum"
+    assert entity.native_value == "unknown"
+
+
 def _options_flow(entry):
     flow = ThreadSenseOptionsFlow()
     flow.hass = SimpleNamespace(
@@ -163,3 +182,38 @@ async def test_options_flow_rooms_step_assigns_links_and_threshold():
     assert created["data"]["rooms"] == {
         "office": {"links": ["sim-link-1"], "threshold": 0.6}
     }
+
+
+async def test_zeroconf_discovery_prefills_and_creates_feed_entry():
+    flow = ThreadSenseConfigFlow()
+    flow.hass = SimpleNamespace(
+        config_entries=SimpleNamespace(
+            async_entries=lambda domain: [],
+            async_entry_for_domain_unique_id=lambda domain, unique_id: None,
+            flow=SimpleNamespace(async_progress_by_handler=lambda *a, **k: []),
+        ),
+    )
+    flow.handler = "threadsense"
+    flow.flow_id = "flow-test"
+    flow.context = {}
+    discovery = SimpleNamespace(
+        hostname="otbr.local.", ip_address=IPv4Address("192.168.1.20"), port=8080,
+        properties={"path": "/feed.json"},
+    )
+    shown = await flow.async_step_zeroconf(discovery)
+    assert shown["type"] is FlowResultType.FORM
+    assert flow._discovered_feed == "http://otbr.local:8080/feed.json"
+
+    created = await flow.async_step_user({
+        "name": "ThreadSense",
+        "source": "thread_neighbor_feed",
+        "simulator_scenario": "movement",
+        "diagnostics_url": "http://otbr.local:8080/feed.json",
+        "link_rooms": "",
+        "room_areas": [],
+        "scan_interval": 5,
+        "occupied_threshold": 0.55,
+    })
+    assert created["type"] is FlowResultType.CREATE_ENTRY
+    assert created["data"]["source"] == "thread_neighbor_feed"
+    assert created["data"]["diagnostics_url"] == "http://otbr.local:8080/feed.json"

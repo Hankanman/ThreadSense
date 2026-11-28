@@ -27,6 +27,13 @@ Prerequisite: `python3` (3.9+) on the same host that can execute `ot-ctl`.
 python3 tools/otbr_neighbor_feed.py --observer-id otbr --serve 8080 --host 0.0.0.0
 ```
 
+By default the exporter also advertises itself via mDNS as
+`_threadsense._tcp` — Home Assistant then discovers it automatically and
+prefills the feed source and URL in the setup flow (no manual URL entry).
+Advertisement needs either `pip install zeroconf` on the OTBR host or
+`avahi-daemon` (`avahi-publish-service` fallback); disable with
+`--no-advertise`.
+
 ### OTBR in Docker
 
 Point `--otctl` at the container's CLI:
@@ -58,6 +65,12 @@ curl http://localhost:8080/feed.json
 ```
 
 ## Configure ThreadSense
+
+**Automatic (recommended):** with mDNS advertisement enabled, ThreadSense
+appears as a discovered integration — open **Settings → Devices & services**
+and confirm the ThreadSense card; source and feed URL are prefilled.
+
+**Manual fallback:**
 
 1. **Settings → Devices & services → ThreadSense → Configure** (or during setup)
 2. Data source: **Thread neighbor feed**

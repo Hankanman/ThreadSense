@@ -45,6 +45,8 @@ import hashlib
 import json
 import re
 import shlex
+import shutil
+import socket
 import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -234,7 +236,69 @@ def payload_factory(args: argparse.Namespace) -> Callable[[], dict[str, Any]]:
     return factory
 
 
-def serve(factory: Callable[[], dict[str, Any]], host: str, port: int) -> None:
+SERVICE_TYPE = "_threadsense._tcp.local."
+
+
+def _local_ip() -> str:
+    """Best-effort primary IPv4 address without sending traffic."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("192.0.2.1", 80))  # TEST-NET-1, no packets sent
+            return sock.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+
+
+def start_advertisement(observer_id: str, port: int):
+    """Publish the feed as ``_threadsense._tcp`` so HA can auto-discover it.
+
+    Prefers the ``zeroconf`` package (``pip install zeroconf``), falls back to
+    ``avahi-publish-service`` when present. Returns a handle for cleanup or
+    ``None`` when no advertiser is available.
+    """
+    instance = "threadsense-" + re.sub(r"[^a-z0-9-]", "-", observer_id.lower())
+    try:
+        import zeroconf  # type: ignore[import-not-found]
+    except ImportError:
+        zeroconf = None
+    if zeroconf is not None:
+        try:
+            zc = zeroconf.Zeroconf()
+            info = zeroconf.ServiceInfo(
+                SERVICE_TYPE, f"{instance}.{SERVICE_TYPE}",
+                addresses=[socket.inet_aton(_local_ip())], port=port,
+                properties=b"path=/feed.json",
+                server=f"{socket.gethostname()}.local.")
+            zc.register_service(info)
+            sys.stderr.write(f"advertising {instance}.{SERVICE_TYPE} on port {port}\n")
+            return ("zeroconf", zc)
+        except Exception as err:  # noqa: BLE001 - advertisement is optional
+            sys.stderr.write(f"zeroconf advertisement failed: {err}\n")
+    avahi = shutil.which("avahi-publish-service")
+    if avahi:
+        proc = subprocess.Popen([avahi, instance, "_threadsense._tcp", str(port)])
+        sys.stderr.write(f"advertising via avahi: {instance} on port {port}\n")
+        return ("avahi", proc)
+    sys.stderr.write("no mDNS advertiser available "
+                     "(pip install zeroconf or install avahi-daemon)\n")
+    return None
+
+
+def stop_advertisement(handle) -> None:
+    if not handle:
+        return
+    kind, obj = handle
+    try:
+        if kind == "zeroconf":
+            obj.close()
+        else:
+            obj.terminate()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def serve(factory: Callable[[], dict[str, Any]], host: str, port: int,
+          advertise_handle=None) -> None:
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802 - stdlib handler API
             if self.path.split("?", 1)[0] not in {"/", "/feed.json", "/health"}:
@@ -262,6 +326,8 @@ def serve(factory: Callable[[], dict[str, Any]], host: str, port: int) -> None:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        stop_advertisement(advertise_handle)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -278,12 +344,17 @@ def main(argv: list[str] | None = None) -> int:
                         help="skip the best-effort 'ot-ctl router table' enrichment")
     parser.add_argument("--serve", type=int, metavar="PORT", help="serve feed JSON over HTTP")
     parser.add_argument("--host", default="0.0.0.0", help="bind address for --serve (default: 0.0.0.0)")
+    parser.add_argument("--advertise", dest="advertise", action="store_true", default=True,
+                        help="advertise the feed via mDNS for HA auto-discovery (default)")
+    parser.add_argument("--no-advertise", dest="advertise", action="store_false",
+                        help="disable mDNS advertisement")
     parser.add_argument("--once", action="store_true", help="print one payload and exit (default)")
     args = parser.parse_args(argv)
 
     factory = payload_factory(args)
     if args.serve:
-        serve(factory, args.host, args.serve)
+        advertise_handle = start_advertisement(args.observer_id, args.serve) if args.advertise else None
+        serve(factory, args.host, args.serve, advertise_handle)
         return 0
     print(json.dumps(factory(), indent=2))
     return 0

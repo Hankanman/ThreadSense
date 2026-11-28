@@ -50,6 +50,25 @@ def _scan_interval_key(default):
 class ThreadSenseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
+    def _discovered_feed_url(self) -> str:
+        return getattr(self, "_discovered_feed", "") or ""
+
+    def _default_source(self) -> str:
+        return FEED_SOURCE if self._discovered_feed_url() else "simulator"
+
+    async def async_step_zeroconf(self, discovery_info):
+        """Pre-fill the neighbor-feed source from an advertised feed service."""
+        host = str(discovery_info.hostname or discovery_info.ip_address).rstrip(".")
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"  # IPv6 literal
+        path = "/feed.json"
+        props = discovery_info.properties or {}
+        raw_path = props.get("path") or props.get(b"path")
+        if raw_path:
+            path = str(raw_path)
+        self._discovered_feed = f"http://{host}:{discovery_info.port}{path}"
+        return await self.async_step_user()
+
     async def async_step_user(self, user_input=None):
         errors = {}
         if user_input is not None:
@@ -66,9 +85,9 @@ class ThreadSenseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return self.async_create_entry(title=user_input[CONF_NAME], data=user_input)
         schema = vol.Schema({
             vol.Required(CONF_NAME, default="ThreadSense"): str,
-            vol.Required(CONF_SOURCE, default="simulator"): vol.In(SOURCES),
+            vol.Required(CONF_SOURCE, default=self._default_source()): vol.In(SOURCES),
             vol.Optional(CONF_SIMULATOR_SCENARIO, default="movement"): vol.In(SCENARIOS),
-            _opt(CONF_DIAGNOSTICS_URL, default=""): str,
+            _opt(CONF_DIAGNOSTICS_URL, default=self._discovered_feed_url()): str,
             _opt(CONF_LINK_ROOMS, default=""): str,
             _opt(CONF_ROOM_AREAS, default=[]): selector.AreaSelector(
                 selector.AreaSelectorConfig(multiple=True)),

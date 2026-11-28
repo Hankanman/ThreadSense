@@ -1,7 +1,7 @@
 """ThreadSense numeric entities."""
 from __future__ import annotations
 
-from homeassistant.components.sensor import SensorEntity, SensorStateClass
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE
 from homeassistant.core import HomeAssistant
@@ -105,6 +105,7 @@ class ThreadSenseRoomStateSensor(ThreadSenseBase):
     quality) and is never coerced into ``clear``. Area-level only.
     """
 
+    _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = ["unknown", "clear", "occupied"]
 
     def __init__(self, coordinator, entry, room_id: str):

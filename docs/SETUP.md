@@ -13,7 +13,7 @@ Verify: **Settings → Devices & services** shows *ThreadSense RF Shadow Sensing
 
 ## 2. Add the integration
 
-**Settings → Devices & services → Add integration → ThreadSense**. The form offers:
+If an OTBR feed exporter is running on your network it is discovered automatically via mDNS and the form is prefilled with the feed source and URL — you only confirm. Otherwise **Settings → Devices & services → Add integration → ThreadSense**. The form offers:
 
 | Field | Meaning |
 | --- | --- |
