@@ -18,12 +18,16 @@ from collections import deque
 from dataclasses import dataclass, field
 import math
 
-MODEL_VERSION = "room-presence-v2"
+# v3: symmetric drift-tracking band (stored v2 baselines load unchanged).
+MODEL_VERSION = "room-presence-v3"
 DEFAULT_BASELINE_WINDOW = 120
 DEFAULT_MIN_BASELINE = 30
 DEFAULT_QUALITY_GATE = 0.5
 DEFAULT_STALE_AFTER = 10
 _EPS = 0.2
+# Drift tracking admits a sample only within this many robust SDs of the
+# baseline median, on either side.
+DRIFT_ADMISSION_Z = 0.5
 
 
 def _median(values) -> float | None:
@@ -144,12 +148,19 @@ class RoomPresenceModel:
             self.capture_kind = "empty"
 
     def _drift_track(self, value: float) -> None:
-        """Only near-median, non-increasing samples may update a ready baseline."""
+        """Only samples close to the baseline median may update a ready baseline.
+
+        The admission band is symmetric. A one-sided band (only values at or
+        below the median) admits only the lower half of the empty-room
+        distribution, so the rolling median ratchets downward and empty-room
+        noise starts scoring as occupied. Anything beyond the band, including
+        occupied-like rises, is still never learned.
+        """
         med, mad = _robust_stats(self._baseline)
         if med is None:
             return
         z = (value - med) / max(1.4826 * (mad or 0.0), _EPS)
-        if -0.5 <= z <= 0.0:
+        if abs(z) <= DRIFT_ADMISSION_Z:
             self._baseline.append(value)
 
     def _score(self, value: float) -> dict:
