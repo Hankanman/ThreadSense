@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Fixed the Home Assistant config flow failing with `Invalid handler specified`: the component imported repository-root `collectors`/`processing`/`models` packages that do not exist inside Home Assistant. The core now lives self-contained in `custom_components/threadsense/core/`; the repository-root packages are compatibility re-export shims.
+- Added room-wise testing: optional `link_id = room_id` mapping in the config and options flows creates per-room score and occupancy entities. Unmapped links report under `unassigned`; without a mapping the legacy `demo_room` entities are kept. Options changes reload the entry automatically.
+- Simulator scores are now shown per room (marked `simulated: true`) instead of being hidden, so the pipeline can be exercised end to end; they remain unvalidated heuristics.
+- Made `custom_components/threadsense/__init__.py` importable without Home Assistant so repository tests exercise the real component core.
+- Added `docs/MAINTENANCE.md` with install, update, rollback, uninstall and troubleshooting steps.
+- Added packaging guard tests that fail if the component imports repo-root packages.
+
 - Constrained the product architecture to diagnostics from the existing Thread network; no added or relocated sensing hardware.
 - Reworked deployment and calibration guidance for capability discovery, area mapping, user-declared empty baselines, and explicit unsupported states.
 - Added ADR-0003 to record the Thread-only sensing constraint and consequences.

@@ -3,12 +3,26 @@
     "step": {
       "user": {
         "title": "ThreadSense",
-        "description": "Experimental RF shadow sensing. OTBR mode currently reports diagnostics only.",
-        "data": {"name": "Name", "source": "Data source", "simulator_scenario": "Simulator scenario"}
+        "description": "Experimental RF shadow sensing. OTBR mode currently reports diagnostics only. {link_rooms_hint}",
+        "data": {
+          "name": "Name",
+          "source": "Data source",
+          "simulator_scenario": "Simulator scenario",
+          "link_rooms": "Link to room mapping (optional)"
+        }
       }
     }
   },
   "options": {
-    "step": {"init": {"title": "Simulator options", "data": {"simulator_scenario": "Simulator scenario"}}}
+    "step": {
+      "init": {
+        "title": "ThreadSense options",
+        "description": "{link_rooms_hint}",
+        "data": {
+          "simulator_scenario": "Simulator scenario",
+          "link_rooms": "Link to room mapping"
+        }
+      }
+    }
   }
 }

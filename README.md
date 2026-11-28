@@ -31,6 +31,8 @@ The product output is anonymous per-area presence (`occupied`, `clear`, `unknown
 
 Copy `custom_components/threadsense` into the Home Assistant configuration directory's `custom_components/threadsense` folder, restart Home Assistant, then open **Settings → Devices & services → Add integration** and select **ThreadSense**. Start with the simulator. The OTBR diagnostic option does not collect RF data.
 
+For room-wise testing, set *Link to room mapping* (`link_id = room_id` per line, e.g. `sim-link-1 = living_room`) during setup or via **Configure**; each mapped room gets its own score and occupancy entities, and unmapped links report under `unassigned`. See [docs/MAINTENANCE.md](docs/MAINTENANCE.md) for install, update, rollback and troubleshooting.
+
 Because this is an experimental custom integration and has not been validated against a live HA instance, treat it as a development build. The repository includes basic HACS metadata, but it is not published in the HACS default store.
 
 ## Run core tests

@@ -1,0 +1,66 @@
+# ThreadSense maintenance guide
+
+How to install, update, verify and remove the Home Assistant integration without harming the Home Assistant instance. ThreadSense is an experimental custom integration; it only creates config-entry data, entities and diagnostics inside Home Assistant. It never writes to other integrations, exposes ports, or transfers data off-box.
+
+## What ThreadSense touches in Home Assistant
+
+| Location | Content | Risk |
+| --- | --- | --- |
+| `custom_components/threadsense/` | Integration code (read-only at runtime) | Overwritten on update; keep a copy of the previous version for rollback |
+| `.storage/core.config_entries` | One config entry per ThreadSense setup | Standard HA mechanism; remove via UI, do not edit by hand |
+| Entity registry / states | Sensors and binary sensors under the ThreadSense device | Removed automatically when the entry is deleted |
+| Diagnostics | Redacted payload only (`signal_values_included: false`) | No raw RF values or secrets are included |
+
+The integration performs no network calls in simulator mode. In `thread_diagnostic_preview` mode it only reports `source_unavailable`; no OTBR connection is opened.
+
+## Install
+
+1. Copy `custom_components/threadsense` to `<ha_config>/custom_components/threadsense`.
+2. Restart Home Assistant (or reload custom integrations in developer tools).
+3. **Settings → Devices & services → Add integration → ThreadSense**.
+4. If the flow fails with `Invalid handler specified`, the component folder is incomplete or an old version is cached — see Troubleshooting.
+
+## Room-wise testing
+
+Entities are created per configured room, never per person.
+
+- During setup or via **Configure** on the entry, set *Link to room mapping* with one `link_id = room_id` pair per line, e.g. `sim-link-1 = living_room`.
+- Links without a mapping are reported under the `unassigned` room so evidence is never silently merged.
+- Without any mapping, the legacy single `demo_room` entities are kept.
+- Changing the mapping reloads the entry automatically; new rooms appear as new entities. Old entities of removed rooms disappear on reload.
+- Simulator values are synthetic and marked `simulated: true` in attributes. They exercise the pipeline only — they are not validated presence detection.
+
+## Update
+
+1. Back up `<ha_config>/.storage/core.config_entries` (optional but recommended).
+2. Stop Home Assistant or reload custom integrations.
+3. Replace `custom_components/threadsense` with the new version.
+4. Restart Home Assistant. Config entries, options and entity unique IDs are preserved.
+5. Verify: the entry loads, entities show `simulated`/`source_unavailable` status attributes, and **Download diagnostics** returns a redacted payload.
+
+Entity unique IDs are stable (`<entry_id>_room_<room>_score`, `<entry_id>_room_<room>_occupancy`). Renaming a room in the mapping creates new entities; delete stale ones via the UI if desired.
+
+## Rollback
+
+Copy the previous `custom_components/threadsense` version back and restart. No config-entry migration is needed for patch-level changes; if `VERSION` in `config_flow.py` increases, follow the migration notes in `CHANGELOG.md`.
+
+## Uninstall / reset
+
+1. **Settings → Devices & services → ThreadSense → entry menu → Delete**. This removes entities and the config entry.
+2. Optionally delete `<ha_config>/custom_components/threadsense`.
+3. Restart Home Assistant. No other state remains.
+
+## Troubleshooting
+
+- `Invalid handler specified` / flow fails to load: the folder `custom_components/threadsense` is missing `manifest.json` or `config_flow.py`, or a stale `__pycache__` from an older version is present. Delete `__pycache__` directories and restart.
+- Entities stay `unavailable`/`unknown`: expected for the OTBR source (`source_unavailable`) and for rooms without measured links. Unknown is a valid state, not a bug.
+- After editing options nothing changes: options reload the entry automatically; check **Settings → Devices & services → ThreadSense** for reload errors.
+
+## Repository checks before shipping a change
+
+```bash
+python -m pytest tests -q          # core, rooms, OTBR parser, packaging guards
+python -m compileall custom_components
+```
+
+`tests/test_packaging.py` fails if integration code imports the repository-root `collectors`/`processing`/`models` packages — those paths do not exist inside Home Assistant and are the historical cause of the config-flow load failure.
