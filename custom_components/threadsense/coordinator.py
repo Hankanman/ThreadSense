@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+import json
 import logging
 import time
 
@@ -37,6 +38,8 @@ FEED_SOURCE = "thread_neighbor_feed"
 MATTER_SOURCE = MATTER_SOURCE_ID
 MATTER_DOMAIN = "matter"
 FEED_TIMEOUT = aiohttp.ClientTimeout(total=10)
+# A real neighbor-table feed is a few KiB; anything near this is not one.
+MAX_FEED_BYTES = 1024 * 1024
 # Earlier releases kept every config entry's models under this one key, so
 # entries overwrote each other. It is now only read once, as a migration source.
 LEGACY_MODEL_STORE_KEY = f"{DOMAIN}_room_models"
@@ -324,7 +327,15 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
             session = async_get_clientsession(self.hass)
             async with session.get(url, timeout=FEED_TIMEOUT) as response:
                 response.raise_for_status()
-                payload = await response.json(content_type=None)
+                # Read at most MAX_FEED_BYTES (+1 to detect overflow) so a
+                # broken or hostile endpoint cannot exhaust HA's memory.
+                body = await response.content.read(MAX_FEED_BYTES + 1)
+            if len(body) > MAX_FEED_BYTES:
+                self._note_poll_link_ids(())
+                return self._unavailable(
+                    f"Diagnostics feed response exceeds {MAX_FEED_BYTES // 1024} KiB",
+                    source=FEED_SOURCE)
+            payload = json.loads(body)
         except (aiohttp.ClientError, TimeoutError, ValueError) as err:
             _LOGGER.debug("neighbor feed request failed: %s", err)
             self._note_poll_link_ids(())

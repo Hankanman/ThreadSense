@@ -1,0 +1,1 @@
+- The neighbor-feed source now reads at most 1 MiB per poll and reports `source_unavailable` for larger responses, so a broken or hostile feed endpoint cannot exhaust Home Assistant's memory.
