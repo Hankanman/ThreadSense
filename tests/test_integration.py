@@ -29,8 +29,8 @@ def _entry(**overrides):
     data.update(overrides.pop("data", {}))
     options = {}
     options.update(overrides.pop("options", {}))
+    overrides.setdefault("entry_id", "entry1")
     return SimpleNamespace(
-        entry_id="entry1",
         title="ThreadSense",
         data=data,
         options=options,
@@ -217,3 +217,61 @@ async def test_zeroconf_discovery_prefills_and_creates_feed_entry():
     assert created["type"] is FlowResultType.CREATE_ENTRY
     assert created["data"]["source"] == "thread_neighbor_feed"
     assert created["data"]["diagnostics_url"] == "http://otbr.local:8080/feed.json"
+
+
+class _FakeStore:
+    """In-memory stand-in for ``homeassistant.helpers.storage.Store``."""
+
+    def __init__(self, data=None):
+        self.data = data
+        self.saved = None
+
+    async def async_load(self):
+        return self.data
+
+    async def async_save(self, data):
+        self.saved = data
+
+
+def _stored_model(room_id="kitchen"):
+    from custom_components.threadsense.core.model import RoomPresenceModel
+
+    model = RoomPresenceModel(room_id=room_id)
+    model.request_capture("empty")
+    for _ in range(model.min_baseline):
+        model.update(0.2, eligible=True)
+    return {"version": 1, "models": {room_id: model.to_dict()}}
+
+
+async def test_model_store_key_is_per_entry(tmp_path):
+    hass = HomeAssistant(str(tmp_path))
+    first = ThreadSenseCoordinator(hass, _entry(entry_id="a"))
+    second = ThreadSenseCoordinator(hass, _entry(entry_id="b"))
+    assert first._model_store.key != second._model_store.key
+    assert first._model_store.key.endswith(".a")
+
+
+async def test_per_entry_store_wins_over_legacy_store(tmp_path):
+    hass = HomeAssistant(str(tmp_path))
+    coordinator = ThreadSenseCoordinator(hass, _entry())
+    coordinator._model_store = _FakeStore(_stored_model("kitchen"))
+    coordinator._legacy_model_store = _FakeStore(_stored_model("legacy_room"))
+
+    await coordinator._ensure_models_loaded()
+
+    assert set(coordinator.room_models) == {"kitchen"}
+    assert not coordinator._models_dirty
+
+
+async def test_legacy_store_is_adopted_once_and_saved_per_entry(tmp_path):
+    hass = HomeAssistant(str(tmp_path))
+    coordinator = ThreadSenseCoordinator(hass, _entry())
+    coordinator._model_store = _FakeStore(None)
+    coordinator._legacy_model_store = _FakeStore(_stored_model("kitchen"))
+
+    await coordinator._ensure_models_loaded()
+    assert coordinator.room_models["kitchen"].baseline_ready
+    assert coordinator._models_dirty
+
+    await coordinator._maybe_save_models()
+    assert "kitchen" in coordinator._model_store.saved["models"]
