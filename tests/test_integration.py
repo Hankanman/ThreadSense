@@ -244,10 +244,27 @@ def test_discovered_feed_url_rejects_unsafe_hosts_and_ports():
     from custom_components.threadsense.config_flow import discovered_feed_url
 
     for host in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "169.254.169.254",
+                 "::ffff:169.254.169.254", "::ffff:127.0.0.1",
                  "224.0.0.251", "evil.example.com", ".local", ""):
         assert discovered_feed_url(host, 8080, "/feed.json") is None, host
     for port in (0, 70000, -1):
         assert discovered_feed_url("otbr.local", port, "/feed.json") is None, port
+
+
+async def test_discovery_aborts_when_the_resolved_address_is_unsafe():
+    flow = ThreadSenseConfigFlow()
+    flow.hass = SimpleNamespace(config_entries=SimpleNamespace(
+        async_entries=lambda domain: [],
+        async_entry_for_domain_unique_id=lambda domain, unique_id: None,
+        flow=SimpleNamespace(async_progress_by_handler=lambda *a, **k: []),
+    ))
+    flow.handler, flow.flow_id, flow.context = "threadsense", "flow-test", {}
+    # A harmless-looking .local name whose advertised address is loopback.
+    discovery = SimpleNamespace(hostname="otbr.local.", ip_address=IPv4Address("127.0.0.1"),
+                                port=8080, properties={"path": "/feed.json"})
+    result = await flow.async_step_zeroconf(discovery)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "invalid_discovery_info"
 
 
 async def test_manual_setup_wins_over_a_pending_discovery():

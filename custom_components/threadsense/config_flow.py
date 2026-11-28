@@ -63,6 +63,13 @@ def _acceptable_feed_host(host: str) -> bool:
         ip = ipaddress.ip_address(host)
     except ValueError:
         return host.lower().endswith(".local") and len(host) > len(".local")
+    return acceptable_feed_ip(ip)
+
+
+def acceptable_feed_ip(ip) -> bool:
+    """IP policy for discovered feeds; IPv4 embedded in IPv6 is judged as IPv4."""
+    if ip.version == 6 and ip.ipv4_mapped is not None:  # e.g. ::ffff:169.254.169.254
+        ip = ip.ipv4_mapped
     if ip.is_loopback or ip.is_unspecified or ip.is_multicast or ip.is_reserved:
         return False
     if ip.version == 4 and ip.is_link_local:  # 169.254.0.0/16, incl. cloud metadata
@@ -113,6 +120,15 @@ class ThreadSenseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         # Only one ThreadSense entry is allowed; don't re-offer it.
         await self.async_set_unique_id("threadsense_default")
         self._abort_if_unique_id_configured()
+        # A *.local name is resolved again at fetch time, and the advertiser
+        # also controls that answer; at least the address HA resolved for the
+        # advertisement must pass the same policy.
+        try:
+            resolved = ipaddress.ip_address(str(discovery_info.ip_address))
+        except ValueError:
+            return self.async_abort(reason="invalid_discovery_info")
+        if not acceptable_feed_ip(resolved):
+            return self.async_abort(reason="invalid_discovery_info")
         props = discovery_info.properties or {}
         url = discovered_feed_url(discovery_info.hostname or discovery_info.ip_address,
                                   discovery_info.port,
