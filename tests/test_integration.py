@@ -219,6 +219,26 @@ async def test_zeroconf_discovery_prefills_and_creates_feed_entry():
     assert created["data"]["diagnostics_url"] == "http://otbr.local:8080/feed.json"
 
 
+def test_discovered_feed_url_rejects_paths_that_change_the_host():
+    from custom_components.threadsense.config_flow import discovered_feed_url
+
+    # Userinfo, scheme-relative, backslash, query and whitespace tricks all
+    # fall back to the default path on the advertising host.
+    for evil in ("@192.168.1.1/admin", "//evil.example/x", "/x@evil", "\\\\evil/x",
+                 "/feed.json?x=1", "/a b", "feed.json", "/a//b"):
+        assert discovered_feed_url("otbr.local.", 8080, evil) == "http://otbr.local:8080/feed.json", evil
+
+
+def test_discovered_feed_url_accepts_safe_paths_bytes_and_ipv6():
+    from custom_components.threadsense.config_flow import discovered_feed_url
+
+    assert discovered_feed_url("otbr.local.", 8080, "/api/feed.json") == "http://otbr.local:8080/api/feed.json"
+    assert discovered_feed_url("otbr.local.", 8080, b"/feed.json") == "http://otbr.local:8080/feed.json"
+    assert discovered_feed_url("otbr.local.", 8080, None) == "http://otbr.local:8080/feed.json"
+    assert discovered_feed_url("fe80::1", 8080, "/feed.json") == "http://[fe80::1]:8080/feed.json"
+    assert discovered_feed_url("otbr.local.", "not-a-port", "/feed.json") is None
+
+
 class _FakeStore:
     """In-memory stand-in for ``homeassistant.helpers.storage.Store``."""
 

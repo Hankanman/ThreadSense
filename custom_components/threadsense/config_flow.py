@@ -1,7 +1,10 @@
 """UI setup for ThreadSense."""
 from __future__ import annotations
 
+import re
+
 import voluptuous as vol
+from yarl import URL
 from homeassistant import config_entries
 from homeassistant.const import CONF_NAME
 from homeassistant.core import callback
@@ -18,6 +21,28 @@ SOURCES = ["simulator", "matter_thread_diagnostics", "thread_neighbor_feed",
            "thread_diagnostic_preview"]
 FEED_SOURCE = "thread_neighbor_feed"
 MATTER_SOURCE = "matter_thread_diagnostics"
+DEFAULT_FEED_PATH = "/feed.json"
+# An advertised path is only a path: no userinfo (@), scheme, host, query,
+# backslashes or whitespace, so it cannot redirect the URL to another host.
+_SAFE_FEED_PATH = re.compile(r"/[A-Za-z0-9._~%/-]*")
+
+
+def discovered_feed_url(host, port, raw_path) -> str | None:
+    """Feed URL for an mDNS-advertised exporter, or ``None`` if unusable.
+
+    Every part comes from the LAN advertisement, so it is untrusted: an
+    unsafe path falls back to the default, and the URL is built with yarl
+    rather than string formatting.
+    """
+    if isinstance(raw_path, bytes):
+        raw_path = raw_path.decode("utf-8", "replace")
+    path = raw_path if (isinstance(raw_path, str) and _SAFE_FEED_PATH.fullmatch(raw_path)
+                        and "//" not in raw_path) else DEFAULT_FEED_PATH
+    host = str(host or "").rstrip(".").strip("[]")
+    try:
+        return str(URL.build(scheme="http", host=host, port=int(port), path=path))
+    except (TypeError, ValueError):
+        return None
 
 _LINK_ROOMS_HINT = (
     "Optional room-wise setup: one assignment per line. Left side may be a "
@@ -60,15 +85,16 @@ class ThreadSenseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_zeroconf(self, discovery_info):
         """Pre-fill the neighbor-feed source from an advertised feed service."""
-        host = str(discovery_info.hostname or discovery_info.ip_address).rstrip(".")
-        if ":" in host and not host.startswith("["):
-            host = f"[{host}]"  # IPv6 literal
-        path = "/feed.json"
+        # Only one ThreadSense entry is allowed; don't re-offer it.
+        await self.async_set_unique_id("threadsense_default")
+        self._abort_if_unique_id_configured()
         props = discovery_info.properties or {}
-        raw_path = props.get("path") or props.get(b"path")
-        if raw_path:
-            path = str(raw_path)
-        self._discovered_feed = f"http://{host}:{discovery_info.port}{path}"
+        url = discovered_feed_url(discovery_info.hostname or discovery_info.ip_address,
+                                  discovery_info.port,
+                                  props.get("path") or props.get(b"path"))
+        if url is None:
+            return self.async_abort(reason="invalid_discovery_info")
+        self._discovered_feed = url
         return await self.async_step_user()
 
     async def async_step_user(self, user_input=None):
