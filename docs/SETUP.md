@@ -23,7 +23,7 @@ The form offers:
 | Field | Meaning |
 | --- | --- |
 | Name | Display name of the config entry |
-| Data source | `simulator` (synthetic), `thread_neighbor_feed` (real Thread diagnostics via JSON endpoint), `thread_diagnostic_preview` (diagnostics only, reports `source_unavailable`) |
+| Data source | `simulator` (synthetic), `matter_thread_diagnostics` (Thread neighbor diagnostics from HA's Matter integration, see §3a), `thread_neighbor_feed` (real Thread diagnostics via JSON endpoint), `thread_diagnostic_preview` (diagnostics only, reports `source_unavailable`) |
 | Simulator scenario | Only for `simulator`: `empty`, `static_presence`, `movement`, `interference`, `drift` |
 | Diagnostics feed URL | Required for `thread_neighbor_feed` (http(s)://…) |
 | Link to room mapping | Optional, one assignment per line (see §4) |
@@ -33,6 +33,26 @@ The form offers:
 | Auto baseline capture | Options only: commissioning shortcut that starts baseline capture automatically (default off) |
 
 All fields can be changed later via the entry's **Configure** options page; changes reload the entry automatically.
+
+## 3a. Matter source (`matter_thread_diagnostics`)
+
+Requires the Home Assistant **Matter** integration with your Matter-over-Thread devices already commissioned.
+No URL, bridge or extra hardware is needed.
+
+- Matter devices may implement the optional **Thread Network Diagnostics** cluster (0x0035).
+  Its `NeighborTable` attribute (0x0007) on endpoint 0 lists each direct Thread neighbor with `AverageRssi`, `LastRssi`, `LQI`, `Age` and frame counters.
+- Home Assistant's Matter integration keeps every node's attributes cached from the Matter Server subscription.
+  ThreadSense reads that cache on each scan; it sends no Matter reads of its own and adds no radio traffic.
+- A cached row only becomes a new sample when its RSSI, LQI, age or frame counters change.
+  Re-reading an unchanged cache is not a measurement.
+  Between reports, the last room states are held; a link whose row has not changed for 10 minutes ages out.
+  Offline nodes are ignored.
+- Each node is an observer named `matter-<node_id>`, so links look like `matter-5:<hash>`.
+  Map observers to rooms, e.g. `matter-5 = kitchen`.
+  **Download diagnostics** on the ThreadSense entry: `matter.observers` lists each observer's HA device name, area and whether it exposes a neighbor table, and `matter.link_freshness` shows how often each row actually changes.
+- No node with a neighbor table → `insufficient_thread_diagnostics`; Matter integration not loaded → `source_unavailable`.
+- Unvalidated: many devices do not implement the cluster, and the report cadence depends on the device and Matter Server subscription.
+  Check `link_freshness` before trusting any room output.
 
 ## 3. Feed contract for real Thread data
 
@@ -59,7 +79,7 @@ All fields can be changed later via the entry's **Configure** options page; chan
   Nothing is ever synthesized.
 
 The feed must be produced by your existing Thread stack (OTBR, Matter controller diagnostics export, or a small bridge you operate).
-ThreadSense itself does not open OTBR or Matter connections.
+The feed source itself does not open OTBR or Matter connections; use the Matter source (§3a) to read Matter diagnostics directly.
 
 **Ready-made producer for OTBR/OpenThread hosts:** `tools/otbr_neighbor_feed.py` runs `ot-ctl neighbor table` on the Thread host, pseudonymizes the neighbor addresses and serves the payload over HTTP:
 

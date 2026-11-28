@@ -14,8 +14,10 @@ from .const import (CONF_AUTO_BASELINE, CONF_DIAGNOSTICS_URL, CONF_LINK_ROOMS,
 from .core.rooms import (entry_value, normalize_room_id, parse_link_room_map)
 
 SCENARIOS = ["empty", "static_presence", "movement", "interference", "drift"]
-SOURCES = ["simulator", "thread_neighbor_feed", "thread_diagnostic_preview"]
+SOURCES = ["simulator", "matter_thread_diagnostics", "thread_neighbor_feed",
+           "thread_diagnostic_preview"]
 FEED_SOURCE = "thread_neighbor_feed"
+MATTER_SOURCE = "matter_thread_diagnostics"
 
 _LINK_ROOMS_HINT = (
     "Optional room-wise setup: one assignment per line. Left side may be a "
@@ -79,6 +81,8 @@ class ThreadSenseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     errors["base"] = "missing_feed_url"
                 elif not url.startswith(("http://", "https://")):
                     errors["base"] = "invalid_feed_url"
+            elif source == MATTER_SOURCE and not self.hass.config_entries.async_loaded_entries("matter"):
+                errors["base"] = "matter_not_loaded"
             if not errors:
                 await self.async_set_unique_id("threadsense_default")
                 self._abort_if_unique_id_configured()
