@@ -1,6 +1,7 @@
 {
   "domain": "threadsense",
   "name": "ThreadSense RF Shadow Sensing",
+  "after_dependencies": ["matter"],
   "codeowners": [],
   "config_flow": true,
   "documentation": "https://github.com/example/threadsense",

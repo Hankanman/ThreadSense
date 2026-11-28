@@ -41,12 +41,13 @@ Entities are created per configured room, never per person.
   Old entities of removed rooms disappear on reload.
 - Simulator values are synthetic and marked `simulated: true` in attributes.
   They exercise the pipeline only — they are not validated presence detection.
-- For real Thread data choose the *Thread neighbor feed* source and point *Diagnostics feed URL* at an endpoint exposing the neighbor table JSON described above.
+- For real Thread data choose the *Matter* source (`matter_thread_diagnostics`) when the Home Assistant Matter integration holds your Thread devices; see [SETUP §3a](SETUP.md).
+  Otherwise choose the *Thread neighbor feed* source and point *Diagnostics feed URL* at an endpoint exposing the neighbor table JSON described above.
   This works for any house: rooms come from your own mapping, links are opaque hashed neighbor ids.
-- A ready-made producer ships in the repo: `tools/otbr_neighbor_feed.py` converts `ot-ctl neighbor table` output into the feed contract and can serve it over HTTP (`--serve PORT`).
+- A ready-made feed producer ships in the repo: `tools/otbr_neighbor_feed.py` converts `ot-ctl neighbor table` output into the feed contract and can serve it over HTTP (`--serve PORT`).
   It advertises itself via mDNS by default, so Home Assistant discovers the feed automatically; disable with `--no-advertise`.
   Run it on every Thread host whose neighbor table you want to use as an observer; it pseudonymizes neighbor addresses before they leave the host.
-  One border router alone only provides that router's view — per-room coverage needs several observers (or the Matter diagnostics path, which is not implemented yet).
+  One border router alone only provides that router's view — per-room coverage needs several observers (or the Matter source, where each diagnostics-capable Matter node is an observer).
 
 ## Update
 

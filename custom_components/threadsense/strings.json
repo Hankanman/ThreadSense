@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "ThreadSense",
-        "description": "Experimental RF shadow sensing. OTBR mode reports diagnostics only; the neighbor feed reads real Thread diagnostics from a JSON endpoint. {link_rooms_hint} {feed_url_hint}",
+        "description": "Experimental RF shadow sensing. The Matter source reads Thread neighbor diagnostics that your existing Matter-over-Thread devices already report to Home Assistant (map observers such as 'matter-5 = kitchen'; diagnostics list each observer's device and area). OTBR mode reports diagnostics only; the neighbor feed reads Thread diagnostics from a JSON endpoint. {link_rooms_hint} {feed_url_hint}",
         "data": {
           "name": "Name",
           "source": "Data source",
@@ -18,7 +18,8 @@
     },
     "error": {
       "missing_feed_url": "A diagnostics feed URL is required for the neighbor feed source.",
-      "invalid_feed_url": "The diagnostics feed URL must start with http:// or https://."
+      "invalid_feed_url": "The diagnostics feed URL must start with http:// or https://.",
+      "matter_not_loaded": "The Matter source needs the Home Assistant Matter integration to be set up and loaded."
     }
   },
   "options": {

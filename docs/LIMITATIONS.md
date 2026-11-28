@@ -2,7 +2,8 @@
 
 ## Current implementation status
 
-- There is still no direct live Thread/Matter collector inside Home Assistant. The integration polls a user-supplied neighbor-diagnostics JSON feed; `tools/otbr_neighbor_feed.py` can produce that feed from `ot-ctl neighbor table`, but it only exposes the neighbor table of the host it runs on. The OTBR adapter remains diagnostic-only and never fabricates RSSI or CSI.
+- The Matter collector reads Thread Network Diagnostics neighbor tables from Home Assistant's Matter attribute cache, so every Matter node that implements the cluster is an observer. It has not been validated against a live Thread installation: many Matter devices do not implement the cluster, and how often a neighbor table is actually reported depends on the device and the Matter Server subscription, not on the ThreadSense scan interval.
+- The integration can also poll a user-supplied neighbor-diagnostics JSON feed; `tools/otbr_neighbor_feed.py` can produce that feed from `ot-ctl neighbor table`, but it only exposes the neighbor table of the host it runs on. The OTBR adapter remains diagnostic-only and never fabricates RSSI or CSI.
 - Thread-only availability is conditional: existing endpoints must expose fresh neighbor RSSI/LQI diagnostics at useful cadence. A single border router sees only its own neighbors, so per-room coverage needs several diagnostic-capable observers; unsupported or sparse networks must stay unavailable.
 - The HA integration supports configurable room/link mapping and per-room models with `.storage` persistence, but the simulator remains synthetic and the feed path has not been validated against a live Thread installation.
 - The occupancy score is an unvalidated heuristic, not a calibrated probability. Rooms stay `unknown` until an explicit empty baseline (or the explicit auto-baseline commissioning option) exists; occupied reference calibration is optional.

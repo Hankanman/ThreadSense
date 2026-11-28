@@ -11,7 +11,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import dt as dt_util
 
+from .collectors.matter import (MATTER_SOURCE_ID, NEIGHBOR_TABLE_PATH,
+                                MatterNeighborReader, MatterNodeSnapshot, observer_id)
 from .collectors.neighbors import parse_feed_payload
 from .collectors.otbr import OTBRDiagnosticCollector
 from .const import (CONF_AUTO_BASELINE, CONF_DIAGNOSTICS_URL, CONF_LINK_ROOMS,
@@ -31,6 +34,8 @@ _LOGGER = logging.getLogger(__name__)
 # visible instead of being silently dropped or merged into a named room.
 UNASSIGNED_ROOM = "unassigned"
 FEED_SOURCE = "thread_neighbor_feed"
+MATTER_SOURCE = MATTER_SOURCE_ID
+MATTER_DOMAIN = "matter"
 FEED_TIMEOUT = aiohttp.ClientTimeout(total=10)
 MODEL_STORE_KEY = f"{DOMAIN}_room_models"
 MODEL_STORE_VERSION = 1
@@ -60,6 +65,9 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
         self._models_loaded = False
         self._models_dirty = False
         self._last_model_save = 0.0
+        self.matter_reader = MatterNeighborReader()
+        self._matter_cache: tuple[dict, dict] | None = None
+        self._matter_stats: dict = {}
 
     # -- configuration -------------------------------------------------------
 
@@ -257,6 +265,8 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
             data = await self._update_simulator()
         elif source == FEED_SOURCE:
             data = await self._update_feed()
+        elif source == MATTER_SOURCE:
+            data = self._update_matter()
         else:
             self._note_poll_link_ids(())
             status = await self.collector.async_status()
@@ -321,6 +331,107 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
                 "diagnostic": f"{len(samples)} measured neighbor diagnostics parsed",
                 "feed_url": url, "simulated": False}
 
+    def _matter_client(self):
+        """HA's Matter Server client, or ``None`` when Matter is not loaded."""
+        entries = self.hass.config_entries.async_loaded_entries(MATTER_DOMAIN)
+        if not entries:
+            return None
+        try:
+            return entries[0].runtime_data.adapter.matter_client
+        except AttributeError:
+            _LOGGER.debug("Matter config entry has no client", exc_info=True)
+            return None
+
+    def _matter_snapshots(self) -> list[MatterNodeSnapshot] | None:
+        client = self._matter_client()
+        if client is None:
+            return None
+        return [MatterNodeSnapshot(node_id=node.node_id, available=bool(node.available),
+                                   neighbor_table=node.node_data.attributes.get(NEIGHBOR_TABLE_PATH))
+                for node in client.get_nodes()]
+
+    def _update_matter(self) -> dict:
+        """Read Thread neighbor tables from HA's Matter attribute cache."""
+        snapshots = self._matter_snapshots()
+        if snapshots is None:
+            self._note_poll_link_ids(())
+            self._matter_cache = None
+            return self._unavailable("Home Assistant Matter integration is not loaded",
+                                     source=MATTER_SOURCE)
+        result = self.matter_reader.poll(snapshots, now=dt_util.utcnow())
+        self._matter_stats = {"nodes": result.nodes_seen, "nodes_available": result.nodes_available,
+                              "nodes_with_neighbor_table": result.nodes_with_neighbor_table}
+        if not result.nodes_with_neighbor_table:
+            self._note_poll_link_ids(())
+            self._matter_cache = None
+            return self._unavailable(
+                f"None of {result.nodes_seen} Matter nodes exposes a Thread neighbor table",
+                source=MATTER_SOURCE, status="insufficient_thread_diagnostics",
+                **self._matter_stats)
+        links_before = set(self.links)
+        for sample in result.samples:
+            state = self.processor.add(sample)
+            self.links[state.link_id] = state
+        self._note_poll_link_ids(result.observed_link_ids)
+        if not self.links:
+            self._matter_cache = None
+            return self._unavailable(
+                "Thread neighbor tables have no fresh measured rows",
+                source=MATTER_SOURCE, status="insufficient_thread_diagnostics",
+                **self._matter_stats)
+        # Matter reports arrive far less often than the scan interval. Only a
+        # poll that brought new measurements (or changed the link set) feeds
+        # the room models; in between, the last room states are kept so the
+        # models do not mistake waiting for a report as missing data.
+        if result.samples or self._matter_cache is None or set(self.links) != links_before:
+            link_rooms = self._effective_link_rooms()
+            raw_rooms = self._aggregate_rooms(link_rooms)
+            rooms = self._apply_room_models(raw_rooms, eligible=bool(result.samples))
+            self._matter_cache = (rooms, link_rooms)
+        rooms, link_rooms = self._matter_cache
+        quality = sum(s.quality for s in self.links.values()) / max(len(self.links), 1)
+        return {"source": MATTER_SOURCE, "status": "measured",
+                "sample": result.samples[-1] if result.samples else self.latest_sample,
+                "links": dict(self.links), "rooms": rooms, "link_rooms": link_rooms,
+                "data_quality": round(quality, 4),
+                "diagnostic": (f"{len(result.samples)} new and {result.unchanged_links} unchanged "
+                               f"neighbor rows from {result.nodes_with_neighbor_table} Matter nodes"),
+                "simulated": False, **self._matter_stats}
+
+    def _matter_observers(self) -> list[dict]:
+        """Matter observers with their HA device name and area, for mapping rooms."""
+        client = self._matter_client()
+        if client is None:
+            return []
+        try:
+            from homeassistant.components.matter.helpers import get_device_id
+            from homeassistant.helpers import area_registry as ar
+            from homeassistant.helpers import device_registry as dr
+
+            devices, areas = dr.async_get(self.hass), ar.async_get(self.hass)
+            server_info = client.server_info
+        except Exception:  # noqa: BLE001 - names are a convenience only
+            return []
+        observers = []
+        for node in client.get_nodes():
+            name = area = None
+            try:
+                device_id = get_device_id(server_info, node.endpoints[0])
+                device = devices.async_get_device(
+                    identifiers={(MATTER_DOMAIN, f"deviceid_{device_id}")})
+                if device:
+                    name = device.name_by_user or device.name
+                    area_entry = areas.async_get_area(device.area_id) if device.area_id else None
+                    area = area_entry.name if area_entry else None
+            except Exception:  # noqa: BLE001
+                pass
+            observers.append({
+                "observer": observer_id(node.node_id), "device": name, "area": area,
+                "available": bool(node.available),
+                "neighbor_table": isinstance(node.node_data.attributes.get(NEIGHBOR_TABLE_PATH), list),
+            })
+        return observers
+
     async def async_get_config_entry_diagnostics(self):
         data = self.data or {}
         return {
@@ -334,4 +445,11 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
             "room_models": self.room_model_states(),
             "model_version": MODEL_VERSION,
             "signal_values_included": False,
+            # Matter source only: which nodes can be mapped to rooms, and how
+            # often each neighbor row actually changes (the real cadence).
+            "matter": ({**self._matter_stats,
+                        "observers": self._matter_observers(),
+                        "link_freshness": self.matter_reader.link_freshness(dt_util.utcnow())}
+                       if entry_value(self.entry, CONF_SOURCE, "simulator") == MATTER_SOURCE
+                       else None),
         }

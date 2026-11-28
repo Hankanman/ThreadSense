@@ -1,6 +1,8 @@
 # Real Thread data via OTBR (Raspberry Pi guide)
 
-ThreadSense does not open Thread/Matter connections itself. On a Raspberry Pi
+The feed source does not open Thread/Matter connections itself (for Matter
+devices already in Home Assistant, the `matter_thread_diagnostics` source
+reads their diagnostics directly; see [SETUP §3a](SETUP.md)). On a Raspberry Pi
 running OTBR (OpenThread Border Router) the neighbor diagnostics are available
 through `ot-ctl`. `tools/otbr_neighbor_feed.py` converts them into the feed
 contract that the `thread_neighbor_feed` source polls.
@@ -89,8 +91,9 @@ and confirm the ThreadSense card; source and feed URL are prefilled.
   serves exactly one node, while ThreadSense polls a single feed URL — so
   combine the per-host `/feed.json` outputs into one `{"nodes": [...]}`
   payload with a tiny aggregator (or extend the tool later). Only hosts that
-  actually run OpenThread expose `ot-ctl`; Matter-only Thread devices need the
-  Thread Network Diagnostics cluster path, which is not implemented yet.
+  actually run OpenThread expose `ot-ctl`; Matter-only Thread devices are read through
+  the Thread Network Diagnostics cluster by the `matter_thread_diagnostics`
+  source instead (only devices that implement the cluster).
 - RSSI/LQI neighbor diagnostics are coarse link-health summaries designed for
   network troubleshooting. Whether they correlate with room presence on your
   specific network is unvalidated — treat outputs as experimental until
