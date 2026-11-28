@@ -8,16 +8,25 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .areas import async_assign_room_areas
 from .const import DOMAIN
 from .core.rooms import entity_rooms
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities) -> None:
     coordinator = hass.data[DOMAIN][entry.entry_id]
+    rooms = entity_rooms(entry)
     entities = [ThreadSenseQualitySensor(coordinator, entry)]
-    entities += [ThreadSenseRoomScoreSensor(coordinator, entry, room)
-                 for room in entity_rooms(entry)]
+    entities += [ThreadSenseRoomScoreSensor(coordinator, entry, room) for room in rooms]
     async_add_entities(entities)
+    hass.async_create_task(async_assign_room_areas(
+        hass, "sensor", DOMAIN,
+        [(f"{entry.entry_id}_{_score_key(room)}", room) for room in rooms]))
+
+
+def _score_key(room_id: str) -> str:
+    # Keep the legacy unique_id for demo_room so existing entities are not orphaned.
+    return "experimental_score" if room_id == "demo_room" else f"room_{room_id}_score"
 
 
 class ThreadSenseBase(CoordinatorEntity, SensorEntity):
@@ -60,7 +69,9 @@ class ThreadSenseRoomScoreSensor(ThreadSenseBase):
     _attr_state_class = SensorStateClass.MEASUREMENT
 
     def __init__(self, coordinator, entry, room_id: str):
-        super().__init__(coordinator, entry, f"room_{room_id}_score", f"{room_id} score")
+        legacy = room_id == "demo_room"
+        super().__init__(coordinator, entry, _score_key(room_id),
+                         "Experimental RF change score" if legacy else f"{room_id} score")
         self._room_id = room_id
 
     @property

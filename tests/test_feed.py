@@ -1,0 +1,59 @@
+"""Tests for the neighbor-diagnostics feed parser."""
+from datetime import datetime, timezone
+
+from custom_components.threadsense.collectors.neighbors import (
+    feed_neighbor_rows,
+    feed_observer_id,
+    iter_feed_nodes,
+    parse_feed_payload,
+)
+
+TS = datetime(2025, 6, 1, tzinfo=timezone.utc)
+
+
+def _node(observer="node-1", rows=None):
+    return {"ObserverId": observer, "NeighborTable": rows if rows is not None else [
+        {"ExtAddress": "aa", "LastRssi": -64, "AverageRssi": -70, "LQI": 180, "Age": 3},
+    ]}
+
+
+def test_parse_feed_payload_list_shape():
+    samples = parse_feed_payload([_node("obs-a"), _node("obs-b")], timestamp=TS)
+    assert len(samples) == 2
+    assert {s.link_id.split(":")[0] for s in samples} == {"obs-a", "obs-b"}
+    assert all(s.source_id == "thread_neighbor_feed" for s in samples)
+    assert all(s.rssi_dbm == -64 for s in samples)
+
+
+def test_parse_feed_payload_nodes_wrapper_and_single_node():
+    wrapped = parse_feed_payload({"nodes": [_node("n1")]}, timestamp=TS)
+    assert len(wrapped) == 1
+    single = parse_feed_payload(_node("solo"), timestamp=TS)
+    assert len(single) == 1
+    assert single[0].link_id.startswith("solo:")
+
+
+def test_parse_feed_payload_skips_rows_without_measurements():
+    node = _node(rows=[{"ExtAddress": "no-values"}, {"ExtAddress": "bad", "LastRssi": "n/a"}])
+    assert parse_feed_payload([node], timestamp=TS) == []
+
+
+def test_parse_feed_payload_marks_stale_rows():
+    node = _node(rows=[{"ExtAddress": "old", "LastRssi": -80, "Age": 300}])
+    samples = parse_feed_payload([node], timestamp=TS)
+    assert len(samples) == 1
+    assert "stale" in samples[0].quality_flags
+
+
+def test_parse_feed_payload_rejects_garbage():
+    assert parse_feed_payload(None, timestamp=TS) == []
+    assert parse_feed_payload("not json", timestamp=TS) == []
+    assert parse_feed_payload({"unexpected": 1}, timestamp=TS) == []
+    assert list(iter_feed_nodes(42)) == []
+
+
+def test_observer_id_fallbacks_and_row_aliases():
+    assert feed_observer_id({}) == "observer"
+    assert feed_observer_id({"id": "x1"}) == "x1"
+    assert feed_neighbor_rows({"neighbors": [{"LastRssi": -60}]}) == [{"LastRssi": -60}]
+    assert feed_neighbor_rows({"NeighborTable": "nope"}) == []

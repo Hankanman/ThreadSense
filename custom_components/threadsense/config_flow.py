@@ -6,20 +6,39 @@ from homeassistant import config_entries
 from homeassistant.const import CONF_NAME
 from homeassistant.core import callback
 
-from .const import CONF_LINK_ROOMS, CONF_SIMULATOR_SCENARIO, CONF_SOURCE, DOMAIN
+from .const import (CONF_DIAGNOSTICS_URL, CONF_LINK_ROOMS, CONF_SCAN_INTERVAL,
+                    CONF_SIMULATOR_SCENARIO, CONF_SOURCE, DEFAULT_SCAN_INTERVAL,
+                    DOMAIN, MAX_SCAN_INTERVAL, MIN_SCAN_INTERVAL)
 
 SCENARIOS = ["empty", "static_presence", "movement", "interference", "drift"]
-SOURCES = ["simulator", "thread_diagnostic_preview"]
+SOURCES = ["simulator", "thread_neighbor_feed", "thread_diagnostic_preview"]
+FEED_SOURCE = "thread_neighbor_feed"
 
-_LINK_ROOMS_DESCRIPTION = (
+_LINK_ROOMS_HINT = (
     "Optional room-wise testing: one 'link_id = room_id' pair per line, "
-    "e.g. 'sim-link-1 = living_room'. Links without a mapping are reported "
-    "under 'unassigned'. Room labels describe areas only, never people."
+    "e.g. 'sim-link-1 = living_room'. Room ids matching a Home Assistant area "
+    "name or id place the entities into that area. Links without a mapping "
+    "are reported under 'unassigned'. Room labels describe areas only, "
+    "never people."
+)
+
+_FEED_URL_HINT = (
+    "HTTP(S) endpoint returning a JSON array (or {'nodes': [...]}) of "
+    "neighbor-diagnostics nodes with NeighborTable rows "
+    "(ExtAddress, LastRssi/AverageRssi, LQI, Age). No data is invented; "
+    "feeds without measured values report insufficient_thread_diagnostics."
 )
 
 
-def _link_rooms_key(default: str = ""):
-    return vol.Optional(CONF_LINK_ROOMS, default=default)
+def _opt(key, default):
+    return vol.Optional(key, default=default)
+
+
+_SCAN_INTERVAL_VALUE = vol.All(vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL))
+
+
+def _scan_interval_key(default):
+    return vol.Optional(CONF_SCAN_INTERVAL, default=default)
 
 
 class ThreadSenseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -28,17 +47,29 @@ class ThreadSenseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_user(self, user_input=None):
         errors = {}
         if user_input is not None:
-            await self.async_set_unique_id("threadsense_default")
-            self._abort_if_unique_id_configured()
-            return self.async_create_entry(title=user_input[CONF_NAME], data=user_input)
+            source = user_input[CONF_SOURCE]
+            if source == FEED_SOURCE:
+                url = (user_input.get(CONF_DIAGNOSTICS_URL) or "").strip()
+                if not url:
+                    errors["base"] = "missing_feed_url"
+                elif not url.startswith(("http://", "https://")):
+                    errors["base"] = "invalid_feed_url"
+            if not errors:
+                await self.async_set_unique_id("threadsense_default")
+                self._abort_if_unique_id_configured()
+                return self.async_create_entry(title=user_input[CONF_NAME], data=user_input)
         schema = vol.Schema({
             vol.Required(CONF_NAME, default="ThreadSense"): str,
             vol.Required(CONF_SOURCE, default="simulator"): vol.In(SOURCES),
             vol.Optional(CONF_SIMULATOR_SCENARIO, default="movement"): vol.In(SCENARIOS),
-            _link_rooms_key(): str,
+            _opt(CONF_DIAGNOSTICS_URL, default=""): str,
+            _opt(CONF_LINK_ROOMS, default=""): str,
+            _scan_interval_key(DEFAULT_SCAN_INTERVAL): _SCAN_INTERVAL_VALUE,
         })
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors,
-                                    description_placeholders={"link_rooms_hint": _LINK_ROOMS_DESCRIPTION})
+                                    description_placeholders={
+                                        "link_rooms_hint": _LINK_ROOMS_HINT,
+                                        "feed_url_hint": _FEED_URL_HINT})
 
     @staticmethod
     @callback
@@ -50,17 +81,20 @@ class ThreadSenseOptionsFlow(config_entries.OptionsFlow):
     def __init__(self, config_entry):
         self.config_entry = config_entry
 
-    def _current_link_rooms(self) -> str:
-        return (self.config_entry.options.get(CONF_LINK_ROOMS)
-                or self.config_entry.data.get(CONF_LINK_ROOMS) or "")
+    def _value(self, key, default=None):
+        return (self.config_entry.options.get(key)
+                or self.config_entry.data.get(key) or default)
 
     async def async_step_init(self, user_input=None):
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
         return self.async_show_form(step_id="init", data_schema=vol.Schema({
             vol.Optional(CONF_SIMULATOR_SCENARIO,
-                         default=self.config_entry.options.get(CONF_SIMULATOR_SCENARIO,
-                             self.config_entry.data.get(CONF_SIMULATOR_SCENARIO, "movement"))):
+                         default=self._value(CONF_SIMULATOR_SCENARIO, "movement")):
                 vol.In(SCENARIOS),
-            _link_rooms_key(self._current_link_rooms()): str,
-        }), description_placeholders={"link_rooms_hint": _LINK_ROOMS_DESCRIPTION})
+            _opt(CONF_DIAGNOSTICS_URL, default=self._value(CONF_DIAGNOSTICS_URL, "")): str,
+            _opt(CONF_LINK_ROOMS, default=self._value(CONF_LINK_ROOMS, "")): str,
+            _scan_interval_key(self._value(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)): _SCAN_INTERVAL_VALUE,
+        }), description_placeholders={
+            "link_rooms_hint": _LINK_ROOMS_HINT,
+            "feed_url_hint": _FEED_URL_HINT})

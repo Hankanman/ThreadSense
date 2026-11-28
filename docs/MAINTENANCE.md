@@ -13,6 +13,8 @@ How to install, update, verify and remove the Home Assistant integration without
 
 The integration performs no network calls in simulator mode. In `thread_diagnostic_preview` mode it only reports `source_unavailable`; no OTBR connection is opened.
 
+In `thread_neighbor_feed` mode the integration polls a user-configured HTTP(S) URL that returns a JSON array (or `{"nodes": [...]}`) of neighbor-diagnostics nodes. Each node needs an observer id (`ObserverId`/`id`/`name`) and `NeighborTable` (or `neighbors`) rows with real measurement fields such as `LastRssi`/`AverageRssi`, `LQI`, `Age`, `ExtAddress`. Rows without measured values are skipped; a feed with no measurements reports `insufficient_thread_diagnostics`, a failing endpoint `source_unavailable`. Feed URLs and room mappings live only in the config entry — never commit them.
+
 ## Install
 
 1. Copy `custom_components/threadsense` to `<ha_config>/custom_components/threadsense`.
@@ -27,8 +29,10 @@ Entities are created per configured room, never per person.
 - During setup or via **Configure** on the entry, set *Link to room mapping* with one `link_id = room_id` pair per line, e.g. `sim-link-1 = living_room`.
 - Links without a mapping are reported under the `unassigned` room so evidence is never silently merged.
 - Without any mapping, the legacy single `demo_room` entities are kept.
-- Changing the mapping reloads the entry automatically; new rooms appear as new entities. Old entities of removed rooms disappear on reload.
+- Room ids matching a Home Assistant **area** name or area id automatically place the generated entities into that area (best effort; works in any house, no hard-coded room names).
+- Changing the mapping or the feed URL/scan interval reloads the entry automatically; new rooms appear as new entities. Old entities of removed rooms disappear on reload.
 - Simulator values are synthetic and marked `simulated: true` in attributes. They exercise the pipeline only — they are not validated presence detection.
+- For real Thread data choose the *Thread neighbor feed* source and point *Diagnostics feed URL* at an endpoint exposing the neighbor table JSON described above. This works for any house: rooms come from your own mapping, links are opaque hashed neighbor ids.
 
 ## Update
 

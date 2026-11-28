@@ -8,6 +8,10 @@
 - Made `custom_components/threadsense/__init__.py` importable without Home Assistant so repository tests exercise the real component core.
 - Added `docs/MAINTENANCE.md` with install, update, rollback, uninstall and troubleshooting steps.
 - Added packaging guard tests that fail if the component imports repo-root packages.
+- Added a generic `thread_neighbor_feed` data source: polls a configurable HTTP(S) endpoint returning Thread neighbor-diagnostics JSON (`NeighborTable`/`neighbors` rows) and feeds real measured samples through the existing parser. Missing URL, request failures and measurement-free feeds map to `source_unavailable`/`insufficient_thread_diagnostics`; nothing is synthesized.
+- Room ids matching Home Assistant area names or area ids now place the generated entities into that area automatically (best effort, house-agnostic).
+- Added configurable scan interval (2–3600 s) and editable feed URL/link-room mapping in options; option changes reload the entry.
+- `demo_room` entities keep their legacy unique IDs so existing installations are not orphaned; new rooms get per-room unique IDs.
 
 - Constrained the product architecture to diagnostics from the existing Thread network; no added or relocated sensing hardware.
 - Reworked deployment and calibration guidance for capability discovery, area mapping, user-declared empty baselines, and explicit unsupported states.

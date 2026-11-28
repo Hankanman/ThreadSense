@@ -3,24 +3,32 @@
     "step": {
       "user": {
         "title": "ThreadSense",
-        "description": "Experimental RF shadow sensing. OTBR mode currently reports diagnostics only. {link_rooms_hint}",
+        "description": "Experimental RF shadow sensing. OTBR mode reports diagnostics only; the neighbor feed reads real Thread diagnostics from a JSON endpoint. {link_rooms_hint} {feed_url_hint}",
         "data": {
           "name": "Name",
           "source": "Data source",
           "simulator_scenario": "Simulator scenario",
-          "link_rooms": "Link to room mapping (optional)"
+          "diagnostics_url": "Diagnostics feed URL",
+          "link_rooms": "Link to room mapping (optional)",
+          "scan_interval": "Scan interval (seconds)"
         }
       }
+    },
+    "error": {
+      "missing_feed_url": "A diagnostics feed URL is required for the neighbor feed source.",
+      "invalid_feed_url": "The diagnostics feed URL must start with http:// or https://."
     }
   },
   "options": {
     "step": {
       "init": {
         "title": "ThreadSense options",
-        "description": "{link_rooms_hint}",
+        "description": "{link_rooms_hint} {feed_url_hint}",
         "data": {
           "simulator_scenario": "Simulator scenario",
-          "link_rooms": "Link to room mapping"
+          "diagnostics_url": "Diagnostics feed URL",
+          "link_rooms": "Link to room mapping",
+          "scan_interval": "Scan interval (seconds)"
         }
       }
     }
