@@ -17,16 +17,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     coordinator = hass.data[DOMAIN][entry.entry_id]
     rooms = entity_rooms(entry)
     entities = [ThreadSenseQualitySensor(coordinator, entry)]
-    entities += [ThreadSenseRoomScoreSensor(coordinator, entry, room) for room in rooms]
+    for room in rooms:
+        entities.append(ThreadSenseRoomScoreSensor(coordinator, entry, room))
+        entities.append(ThreadSenseRoomStateSensor(coordinator, entry, room))
     async_add_entities(entities)
     hass.async_create_task(async_assign_room_areas(
         hass, "sensor", DOMAIN,
-        [(f"{entry.entry_id}_{_score_key(room)}", room) for room in rooms]))
+        [(f"{entry.entry_id}_{_entity_key(room, kind)}", room)
+         for room in rooms for kind in ("score", "state")]))
 
 
-def _score_key(room_id: str) -> str:
-    # Keep the legacy unique_id for demo_room so existing entities are not orphaned.
-    return "experimental_score" if room_id == "demo_room" else f"room_{room_id}_score"
+def _entity_key(room_id: str, kind: str) -> str:
+    # Keep the legacy unique_id for the demo_room score so existing entities
+    # are not orphaned; every other room/kind gets a stable room-scoped id.
+    if room_id == "demo_room" and kind == "score":
+        return "experimental_score"
+    return f"room_{room_id}_{kind}"
 
 
 class ThreadSenseBase(CoordinatorEntity, SensorEntity):
@@ -70,7 +76,7 @@ class ThreadSenseRoomScoreSensor(ThreadSenseBase):
 
     def __init__(self, coordinator, entry, room_id: str):
         legacy = room_id == "demo_room"
-        super().__init__(coordinator, entry, _score_key(room_id),
+        super().__init__(coordinator, entry, _entity_key(room_id, "score"),
                          "Experimental RF change score" if legacy else f"{room_id} score")
         self._room_id = room_id
 
@@ -86,6 +92,37 @@ class ThreadSenseRoomScoreSensor(ThreadSenseBase):
         room = self._data.get("rooms", {}).get(self._room_id)
         return {"room": self._room_id,
                 "label": room.label if room else "unknown",
+                "confidence": room.confidence if room else "unavailable",
+                "link_count": room.link_count if room else 0,
+                "basis": "unvalidated heuristic", "simulated": self._data.get("simulated", False),
+                "source_status": self._data.get("status")}
+
+
+class ThreadSenseRoomStateSensor(ThreadSenseBase):
+    """Tri-state area presence per room: unknown / clear / occupied.
+
+    ``unknown`` is a first-class honest state (no source, no links, poor
+    quality) and is never coerced into ``clear``. Area-level only.
+    """
+
+    _attr_options = ["unknown", "clear", "occupied"]
+
+    def __init__(self, coordinator, entry, room_id: str):
+        super().__init__(coordinator, entry, _entity_key(room_id, "state"), f"{room_id} state")
+        self._room_id = room_id
+
+    @property
+    def native_value(self):
+        room = self._data.get("rooms", {}).get(self._room_id)
+        if room is None or room.label not in self._attr_options:
+            return "unknown"
+        return room.label
+
+    @property
+    def extra_state_attributes(self):
+        room = self._data.get("rooms", {}).get(self._room_id)
+        return {"room": self._room_id,
+                "probability": room.probability if room else None,
                 "confidence": room.confidence if room else "unavailable",
                 "link_count": room.link_count if room else 0,
                 "basis": "unvalidated heuristic", "simulated": self._data.get("simulated", False),

@@ -15,6 +15,9 @@
 - Fixed area assignment using the correct `entity_registry.async_get_entity_id` lookup (previous code called a non-existent signature).
 - Fixed HTTP 500 when opening the entry's options flow: modern Home Assistant owns `OptionsFlow.config_entry` as a read-only property, so the custom constructor assignment was removed.
 - Added `docs/SETUP.md` with the complete install, feed-contract, room-mapping and verification walkthrough; bumped version to 0.2.1.
+- Room mapping now accepts observer/node names and `observer:` prefixes in addition to full link ids, so rooms can be assigned to the Thread devices already placed in them without knowing hashed link ids.
+- Added a per-room tri-state `state` sensor (`unknown`/`clear`/`occupied`) alongside score and motion entities; configured rooms without links report `unknown` explicitly instead of disappearing.
+- Added a configurable `occupied_threshold` option (0.3–0.9, default 0.55) controlling the occupied/clear decision.
 
 - Constrained the product architecture to diagnostics from the existing Thread network; no added or relocated sensing hardware.
 - Reworked deployment and calibration guidance for capability discovery, area mapping, user-declared empty baselines, and explicit unsupported states.

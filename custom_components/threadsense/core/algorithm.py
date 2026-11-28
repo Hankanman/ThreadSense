@@ -79,7 +79,8 @@ class LinkProcessor:
         return valid / len(history)
 
 
-def aggregate_links(states: Iterable[LinkState], link_rooms: dict[str, str]) -> dict[str, RoomState]:
+def aggregate_links(states: Iterable[LinkState], link_rooms: dict[str, str],
+                    *, occupied_threshold: float = 0.55) -> dict[str, RoomState]:
     grouped: dict[str, list[LinkState]] = defaultdict(list)
     for state in states:
         room = link_rooms.get(state.link_id)
@@ -87,11 +88,12 @@ def aggregate_links(states: Iterable[LinkState], link_rooms: dict[str, str]) -> 
             grouped[room].append(state)
     result: dict[str, RoomState] = {}
     for room, links in grouped.items():
-        result[room] = infer_shadow_occupancy(room, links)
+        result[room] = infer_shadow_occupancy(room, links, occupied_threshold=occupied_threshold)
     return result
 
 
-def infer_shadow_occupancy(room_id: str, links: Iterable[LinkState]) -> RoomState:
+def infer_shadow_occupancy(room_id: str, links: Iterable[LinkState],
+                           *, occupied_threshold: float = 0.55) -> RoomState:
     """Combine link change features as a deliberately simple noisy-OR heuristic."""
     usable = [s for s in links if s.feature is not None and s.quality > 0]
     if not usable:
@@ -103,7 +105,8 @@ def infer_shadow_occupancy(room_id: str, links: Iterable[LinkState]) -> RoomStat
         probability *= 1.0 - p
     probability = 1.0 - probability
     quality = sum(s.quality for s in usable) / len(usable)
-    label = "occupied" if probability >= 0.55 else "clear"
+    threshold = min(0.95, max(0.05, occupied_threshold))
+    label = "occupied" if probability >= threshold else "clear"
     confidence = "low" if len(usable) < 2 or quality < 0.6 else "heuristic"
     latest = max((s.updated_at for s in usable if s.updated_at), default=None)
     return RoomState(room_id, round(probability, 4), label, confidence, len(usable),

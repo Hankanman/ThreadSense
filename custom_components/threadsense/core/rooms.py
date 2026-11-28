@@ -40,6 +40,28 @@ def normalize_room_id(room_id: str) -> str:
     return slug or "room"
 
 
+def resolve_link_room(link_id: str, mapping: dict[str, str]) -> str | None:
+    """Resolve a link id to its configured room, or ``None``.
+
+    Mapping keys may be full link ids (``observer:hash``), a bare observer id
+    (``observer``) covering all links reported by that node, or an
+    ``observer:`` prefix. Exact matches win over prefix matches; the longest
+    matching prefix wins among prefixes.
+    """
+    if not mapping or not link_id:
+        return None
+    if link_id in mapping:
+        return mapping[link_id]
+    observer = link_id.split(":", 1)[0]
+    if observer in mapping:
+        return mapping[observer]
+    best: tuple[int, str] | None = None
+    for key, room in mapping.items():
+        if link_id.startswith(key + ":") and (best is None or len(key) > best[0]):
+            best = (len(key), room)
+    return best[1] if best else None
+
+
 def entity_rooms(entry) -> list[str]:
     """Ordered room ids that should get entities for a config entry.
 

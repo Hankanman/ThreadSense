@@ -9,7 +9,7 @@ Complete walkthrough from zero to room-wise sensing. For update/rollback/uninsta
 3. Delete any `__pycache__` folders inside it.
 4. Restart Home Assistant completely (not only "Reload custom integrations").
 
-Verify: **Settings → Devices & services** shows *ThreadSense RF Shadow Sensing* version **0.2.1**.
+Verify: **Settings → Devices & services** shows *ThreadSense RF Shadow Sensing* version **0.3.0**.
 
 ## 2. Add the integration
 
@@ -21,8 +21,9 @@ Verify: **Settings → Devices & services** shows *ThreadSense RF Shadow Sensing
 | Data source | `simulator` (synthetic), `thread_neighbor_feed` (real Thread diagnostics via JSON endpoint), `thread_diagnostic_preview` (diagnostics only, reports `source_unavailable`) |
 | Simulator scenario | Only for `simulator`: `empty`, `static_presence`, `movement`, `interference`, `drift` |
 | Diagnostics feed URL | Required for `thread_neighbor_feed` (http(s)://…) |
-| Link to room mapping | Optional, one `link_id = room_id` per line |
+| Link to room mapping | Optional, one assignment per line (see §4) |
 | Scan interval | Polling period in seconds (2–3600, default 5) |
+| Occupied threshold | Detection sensitivity 0.3–0.9 (default 0.55); lower = more sensitive |
 
 All fields can be changed later via the entry's **Configure** options page; changes reload the entry automatically.
 
@@ -50,23 +51,30 @@ All fields can be changed later via the entry's **Configure** options page; chan
 
 The feed must be produced by your existing Thread stack (OTBR, Matter controller diagnostics export, or a small bridge you operate). ThreadSense itself does not open OTBR or Matter connections.
 
-## 4. Room-wise setup
+## 4. Room-wise setup with your devices
 
-1. Create the rooms you want in Home Assistant (**Settings → Areas**) — e.g. `living_room`, `kitchen`.
-2. In the link mapping, assign feed link ids to those room ids:
+The sensing "devices" are the Thread nodes that appear as feed observers. To use the devices you already placed in each room:
+
+1. Create the rooms in Home Assistant (**Settings → Areas**), e.g. `living_room`, `kitchen`.
+2. In your feed, set each node's `ObserverId` to a stable, recognizable name — ideally the same name as the HA device (e.g. `buero-node`, `flur-node`). Observer ids become the left side of link ids (`<observer>:<hash>`).
+3. In the link mapping assign **observer names** to rooms — no hashes needed:
 
    ```
-   thread-node-1:a1b2c3d4e5f6 = living_room
-   thread-node-1:778899aabbcc = kitchen
+   buero-node = office
+   flur-node = hallway
    ```
 
-   Link ids are visible in **Download diagnostics** (`link_room_mapping`) and in entity attributes; with the simulator the link id is `sim-link-1`.
-3. If a `room_id` equals an HA area name or area id, the generated entities are placed into that area automatically.
-4. Each room gets two entities: `<room> score` (sensor, 0–100 %) and `<room> experimental motion` (binary sensor). Unmapped links report under `unassigned`.
+   - A bare observer name covers **all links that node reports** (this is the normal case: the devices in a room sense that room).
+   - A full link id (`observer:hash`) assigns a single link; an `observer:` prefix assigns a subset.
+   - Exact link ids win over observer/prefix matches.
+4. If a `room_id` equals an HA area name or area id, the generated entities are placed into that area automatically.
+5. Each room gets three entities: `<room> score` (0–100 %), `<room> state` (`unknown` / `clear` / `occupied`) and `<room> experimental motion`. Unmapped links report under `unassigned`; configured rooms without links stay `unknown` — never faked `clear`.
+6. Tune detection with *Occupied threshold*: the room is `occupied` when the combined link-change probability exceeds it. Lower values detect subtler changes but raise false positives; the score is still an unvalidated heuristic.
 
 ## 5. Verify
 
 - Entities exist per room and show attributes `room`, `label`, `confidence`, `basis: unvalidated heuristic`, `simulated`, `source_status`.
+- `<room> state` reads `unknown` until links are assigned **and** measured; `clear`/`occupied` follow the configured threshold. `unknown` is an honest state, not a bug.
 - Simulator mode: values move with the chosen scenario and carry `simulated: true`.
 - Feed mode with a reachable endpoint: `source_status: measured`; without data the entities stay `unknown`/`unavailable` — that is the designed honest state.
 - **Download diagnostics** on the entry returns a redacted payload (no signal values, no URLs with credentials).
@@ -75,7 +83,7 @@ The feed must be produced by your existing Thread stack (OTBR, Matter controller
 
 | Symptom | Cause / fix |
 | --- | --- |
-| `Invalid handler specified` or HTTP 500 on the config flow | Incomplete/stale copy in `custom_components/threadsense` or old `__pycache__`. Re-copy the whole folder, delete `__pycache__`, full restart. Check version shows 0.2.1. |
+| `Invalid handler specified` or HTTP 500 on the config flow | Incomplete/stale copy in `custom_components/threadsense` or old `__pycache__`. Re-copy the whole folder, delete `__pycache__`, full restart. Check version shows 0.3.0. |
 | Entities `unavailable` | Expected for `thread_diagnostic_preview` (`source_unavailable`) and rooms without links. |
 | Feed entities `unknown` | Feed reachable but no measured rows → `insufficient_thread_diagnostics`; check the URL payload shape. |
 | Room entities not in an HA area | Room id must match the area name (normalized) or area id exactly; assignment is best-effort. |

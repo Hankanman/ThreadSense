@@ -12,11 +12,12 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .collectors.neighbors import parse_feed_payload
 from .collectors.otbr import OTBRDiagnosticCollector
-from .const import (CONF_DIAGNOSTICS_URL, CONF_LINK_ROOMS, CONF_SCAN_INTERVAL,
-                    CONF_SIMULATOR_SCENARIO, CONF_SOURCE, DEFAULT_SCAN_INTERVAL,
-                    DOMAIN, MAX_SCAN_INTERVAL, MIN_SCAN_INTERVAL)
+from .const import (CONF_DIAGNOSTICS_URL, CONF_LINK_ROOMS, CONF_OCCUPIED_THRESHOLD,
+                    CONF_SCAN_INTERVAL, CONF_SIMULATOR_SCENARIO, CONF_SOURCE,
+                    DEFAULT_SCAN_INTERVAL, DOMAIN, MAX_SCAN_INTERVAL, MIN_SCAN_INTERVAL)
 from .core.algorithm import LinkProcessor, aggregate_links
-from .core.rooms import parse_link_room_map
+from .core.rooms import parse_link_room_map, resolve_link_room
+from .core.samples import RoomState
 from .core.simulator import generate_scenario
 
 _LOGGER = logging.getLogger(__name__)
@@ -59,11 +60,30 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
         return self.entry.options.get(CONF_DIAGNOSTICS_URL) or self.entry.data.get(CONF_DIAGNOSTICS_URL)
 
     def _effective_link_rooms(self) -> dict[str, str]:
-        """Configured mapping plus a fallback room for every observed link."""
-        rooms = dict(self.link_rooms)
-        fallback = UNASSIGNED_ROOM if self.link_rooms else "demo_room"
+        """Resolve every observed link to a room (exact, observer or prefix match)."""
+        rooms: dict[str, str] = {}
+        has_mapping = bool(self.link_rooms)
         for link_id in self.links:
-            rooms.setdefault(link_id, fallback)
+            room = resolve_link_room(link_id, self.link_rooms)
+            rooms[link_id] = room or (UNASSIGNED_ROOM if has_mapping else "demo_room")
+        return rooms
+
+    def _occupied_threshold(self) -> float:
+        raw = self.entry.options.get(CONF_OCCUPIED_THRESHOLD) or self.entry.data.get(CONF_OCCUPIED_THRESHOLD, 0.55)
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return 0.55
+
+    def _aggregate_rooms(self, link_rooms: dict[str, str]) -> dict[str, RoomState]:
+        """Aggregate links and emit an explicit unknown state per configured room."""
+        rooms = aggregate_links(self.links.values(), link_rooms,
+                                occupied_threshold=self._occupied_threshold())
+        configured = set(link_rooms.values()) | set(self.link_rooms.values())
+        for room_id in configured:
+            if room_id not in rooms:
+                rooms[room_id] = RoomState(room_id, None, "unknown", "unavailable", 0, 0.0,
+                                           None, ("no_links_assigned",))
         return rooms
 
     @staticmethod
@@ -99,7 +119,7 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
         state = self.processor.add(sample)
         self.links[state.link_id] = state
         link_rooms = self._effective_link_rooms()
-        rooms = aggregate_links(self.links.values(), link_rooms)
+        rooms = self._aggregate_rooms(link_rooms)
         return {"source": "simulator", "status": "simulated", "sample": sample,
                 "links": dict(self.links), "rooms": rooms, "link_rooms": link_rooms,
                 "data_quality": 0.0, "diagnostic": "Synthetic data only; not a real RF motion detector",
@@ -126,7 +146,7 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
             state = self.processor.add(sample)
             self.links[state.link_id] = state
         link_rooms = self._effective_link_rooms()
-        rooms = aggregate_links(self.links.values(), link_rooms)
+        rooms = self._aggregate_rooms(link_rooms)
         quality = sum(s.quality for s in self.links.values()) / max(len(self.links), 1)
         return {"source": FEED_SOURCE, "status": "measured", "sample": samples[-1],
                 "links": dict(self.links), "rooms": rooms, "link_rooms": link_rooms,

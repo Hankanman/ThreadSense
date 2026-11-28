@@ -10,7 +10,8 @@
           "simulator_scenario": "Simulator scenario",
           "diagnostics_url": "Diagnostics feed URL",
           "link_rooms": "Link to room mapping (optional)",
-          "scan_interval": "Scan interval (seconds)"
+          "scan_interval": "Scan interval (seconds)",
+          "occupied_threshold": "Occupied threshold (0.3-0.9)"
         }
       }
     },
@@ -28,7 +29,8 @@
           "simulator_scenario": "Simulator scenario",
           "diagnostics_url": "Diagnostics feed URL",
           "link_rooms": "Link to room mapping",
-          "scan_interval": "Scan interval (seconds)"
+          "scan_interval": "Scan interval (seconds)",
+          "occupied_threshold": "Occupied threshold (0.3-0.9)"
         }
       }
     }

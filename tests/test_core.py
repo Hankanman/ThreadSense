@@ -72,3 +72,13 @@ def test_simulator_scenarios_are_deterministic_and_marked(scenario):
 def test_simulator_rejects_unknown_scenario():
     with pytest.raises(ValueError):
         generate_scenario("made_up")
+
+
+def test_occupied_threshold_changes_label():
+    now = datetime.now(timezone.utc)
+    states = [LinkState(f"l{i}", 8, -60, 1, -65, -3, 0.9, 0.4, now) for i in range(2)]
+    strict = aggregate_links(states, {"l0": "r", "l1": "r"}, occupied_threshold=0.9)["r"]
+    loose = aggregate_links(states, {"l0": "r", "l1": "r"}, occupied_threshold=0.1)["r"]
+    assert strict.probability == loose.probability
+    assert strict.label == "clear"
+    assert loose.label == "occupied"

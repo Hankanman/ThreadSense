@@ -6,20 +6,21 @@ from homeassistant import config_entries
 from homeassistant.const import CONF_NAME
 from homeassistant.core import callback
 
-from .const import (CONF_DIAGNOSTICS_URL, CONF_LINK_ROOMS, CONF_SCAN_INTERVAL,
-                    CONF_SIMULATOR_SCENARIO, CONF_SOURCE, DEFAULT_SCAN_INTERVAL,
-                    DOMAIN, MAX_SCAN_INTERVAL, MIN_SCAN_INTERVAL)
+from .const import (CONF_DIAGNOSTICS_URL, CONF_LINK_ROOMS, CONF_OCCUPIED_THRESHOLD,
+                    CONF_SCAN_INTERVAL, CONF_SIMULATOR_SCENARIO, CONF_SOURCE,
+                    DEFAULT_SCAN_INTERVAL, DOMAIN, MAX_SCAN_INTERVAL, MIN_SCAN_INTERVAL)
 
 SCENARIOS = ["empty", "static_presence", "movement", "interference", "drift"]
 SOURCES = ["simulator", "thread_neighbor_feed", "thread_diagnostic_preview"]
 FEED_SOURCE = "thread_neighbor_feed"
 
 _LINK_ROOMS_HINT = (
-    "Optional room-wise testing: one 'link_id = room_id' pair per line, "
-    "e.g. 'sim-link-1 = living_room'. Room ids matching a Home Assistant area "
-    "name or id place the entities into that area. Links without a mapping "
-    "are reported under 'unassigned'. Room labels describe areas only, "
-    "never people."
+    "Optional room-wise setup: one assignment per line. Left side may be a "
+    "full link id, an observer/node name (covers all its links) or an "
+    "'observer:' prefix; right side is the room id, e.g. 'node-1 = living_room'. "
+    "Room ids matching a Home Assistant area name or id place the entities "
+    "into that area. Links without a mapping are reported under 'unassigned'. "
+    "Room labels describe areas only, never people."
 )
 
 _FEED_URL_HINT = (
@@ -36,6 +37,7 @@ def _opt(key, default):
 
 
 _SCAN_INTERVAL_VALUE = vol.All(vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL))
+_OCCUPIED_THRESHOLD_VALUE = vol.All(vol.Coerce(float), vol.Range(min=0.3, max=0.9))
 
 
 def _scan_interval_key(default):
@@ -66,6 +68,7 @@ class ThreadSenseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             _opt(CONF_DIAGNOSTICS_URL, default=""): str,
             _opt(CONF_LINK_ROOMS, default=""): str,
             _scan_interval_key(DEFAULT_SCAN_INTERVAL): _SCAN_INTERVAL_VALUE,
+            _opt(CONF_OCCUPIED_THRESHOLD, default=0.55): _OCCUPIED_THRESHOLD_VALUE,
         })
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors,
                                     description_placeholders={
@@ -95,6 +98,7 @@ class ThreadSenseOptionsFlow(config_entries.OptionsFlow):
             _opt(CONF_DIAGNOSTICS_URL, default=self._value(CONF_DIAGNOSTICS_URL, "")): str,
             _opt(CONF_LINK_ROOMS, default=self._value(CONF_LINK_ROOMS, "")): str,
             _scan_interval_key(self._value(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)): _SCAN_INTERVAL_VALUE,
+            _opt(CONF_OCCUPIED_THRESHOLD, default=self._value(CONF_OCCUPIED_THRESHOLD, 0.55)): _OCCUPIED_THRESHOLD_VALUE,
         }), description_placeholders={
             "link_rooms_hint": _LINK_ROOMS_HINT,
             "feed_url_hint": _FEED_URL_HINT})
