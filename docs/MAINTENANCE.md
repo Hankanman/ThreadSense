@@ -1,6 +1,8 @@
 # ThreadSense maintenance guide
 
-How to install, update, verify and remove the Home Assistant integration without harming the Home Assistant instance. ThreadSense is an experimental custom integration; it only creates config-entry data, entities and diagnostics inside Home Assistant. It never writes to other integrations, exposes ports, or transfers data off-box.
+How to install, update, verify and remove the Home Assistant integration without harming the Home Assistant instance.
+ThreadSense is an experimental custom integration; it only creates config-entry data, entities and diagnostics inside Home Assistant.
+It never writes to other integrations, exposes ports, or transfers data off-box.
 
 ## What ThreadSense touches in Home Assistant
 
@@ -12,9 +14,13 @@ How to install, update, verify and remove the Home Assistant integration without
 | Entity registry / states | Sensors and binary sensors under the ThreadSense device | Removed automatically when the entry is deleted |
 | Diagnostics | Redacted payload only (`signal_values_included: false`) | No raw RF values or secrets are included |
 
-The integration performs no network calls in simulator mode. In `thread_diagnostic_preview` mode it only reports `source_unavailable`; no OTBR connection is opened.
+The integration performs no network calls in simulator mode.
+In `thread_diagnostic_preview` mode it only reports `source_unavailable`; no OTBR connection is opened.
 
-In `thread_neighbor_feed` mode the integration polls a user-configured HTTP(S) URL that returns a JSON array (or `{"nodes": [...]}`) of neighbor-diagnostics nodes. Each node needs an observer id (`ObserverId`/`id`/`name`) and `NeighborTable` (or `neighbors`) rows with real measurement fields such as `LastRssi`/`AverageRssi`, `LQI`, `Age`, `ExtAddress`. Rows without measured values are skipped; a feed with no measurements reports `insufficient_thread_diagnostics`, a failing endpoint `source_unavailable`. Feed URLs and room mappings live only in the config entry — never commit them.
+In `thread_neighbor_feed` mode the integration polls a user-configured HTTP(S) URL that returns a JSON array (or `{"nodes": [...]}`) of neighbor-diagnostics nodes.
+Each node needs an observer id (`ObserverId`/`id`/`name`) and `NeighborTable` (or `neighbors`) rows with real measurement fields such as `LastRssi`/`AverageRssi`, `LQI`, `Age`, `ExtAddress`.
+Rows without measured values are skipped; a feed with no measurements reports `insufficient_thread_diagnostics`, a failing endpoint `source_unavailable`.
+Feed URLs and room mappings live only in the config entry — never commit them.
 
 ## Install
 
@@ -31,35 +37,48 @@ Entities are created per configured room, never per person.
 - Links without a mapping are reported under the `unassigned` room so evidence is never silently merged.
 - Without any mapping, the legacy single `demo_room` entities are kept.
 - Room ids matching a Home Assistant **area** name or area id automatically place the generated entities into that area (best effort; works in any house, no hard-coded room names).
-- Changing the mapping or the feed URL/scan interval reloads the entry automatically; new rooms appear as new entities. Old entities of removed rooms disappear on reload.
-- Simulator values are synthetic and marked `simulated: true` in attributes. They exercise the pipeline only — they are not validated presence detection.
-- For real Thread data choose the *Thread neighbor feed* source and point *Diagnostics feed URL* at an endpoint exposing the neighbor table JSON described above. This works for any house: rooms come from your own mapping, links are opaque hashed neighbor ids.
-- A ready-made producer ships in the repo: `tools/otbr_neighbor_feed.py` converts `ot-ctl neighbor table` output into the feed contract and can serve it over HTTP (`--serve PORT`). It advertises itself via mDNS by default, so Home Assistant discovers the feed automatically; disable with `--no-advertise`. Run it on every Thread host whose neighbor table you want to use as an observer; it pseudonymizes neighbor addresses before they leave the host. One border router alone only provides that router's view — per-room coverage needs several observers (or the Matter diagnostics path, which is not implemented yet).
+- Changing the mapping or the feed URL/scan interval reloads the entry automatically; new rooms appear as new entities.
+  Old entities of removed rooms disappear on reload.
+- Simulator values are synthetic and marked `simulated: true` in attributes.
+  They exercise the pipeline only — they are not validated presence detection.
+- For real Thread data choose the *Thread neighbor feed* source and point *Diagnostics feed URL* at an endpoint exposing the neighbor table JSON described above.
+  This works for any house: rooms come from your own mapping, links are opaque hashed neighbor ids.
+- A ready-made producer ships in the repo: `tools/otbr_neighbor_feed.py` converts `ot-ctl neighbor table` output into the feed contract and can serve it over HTTP (`--serve PORT`).
+  It advertises itself via mDNS by default, so Home Assistant discovers the feed automatically; disable with `--no-advertise`.
+  Run it on every Thread host whose neighbor table you want to use as an observer; it pseudonymizes neighbor addresses before they leave the host.
+  One border router alone only provides that router's view — per-room coverage needs several observers (or the Matter diagnostics path, which is not implemented yet).
 
 ## Update
 
 1. Back up `<ha_config>/.storage/core.config_entries` (optional but recommended).
 2. Stop Home Assistant or reload custom integrations.
 3. Replace `custom_components/threadsense` with the new version.
-4. Restart Home Assistant. Config entries, options and entity unique IDs are preserved.
+4. Restart Home Assistant.
+   Config entries, options and entity unique IDs are preserved.
 5. Verify: the entry loads, entities show `simulated`/`source_unavailable` status attributes, and **Download diagnostics** returns a redacted payload.
 
-Entity unique IDs are stable (`<entry_id>_room_<room>_score`, `<entry_id>_room_<room>_occupancy`). Renaming a room in the mapping creates new entities; delete stale ones via the UI if desired.
+Entity unique IDs are stable (`<entry_id>_room_<room>_score`, `<entry_id>_room_<room>_occupancy`).
+Renaming a room in the mapping creates new entities; delete stale ones via the UI if desired.
 
 ## Rollback
 
-Copy the previous `custom_components/threadsense` version back and restart. No config-entry migration is needed for patch-level changes; if `VERSION` in `config_flow.py` increases, follow the migration notes in `CHANGELOG.md`.
+Copy the previous `custom_components/threadsense` version back and restart.
+No config-entry migration is needed for patch-level changes; if `VERSION` in `config_flow.py` increases, follow the migration notes in `CHANGELOG.md`.
 
 ## Uninstall / reset
 
-1. **Settings → Devices & services → ThreadSense → entry menu → Delete**. This removes entities and the config entry.
+1. **Settings → Devices & services → ThreadSense → entry menu → Delete**.
+   This removes entities and the config entry.
 2. Optionally delete `<ha_config>/custom_components/threadsense`.
-3. Restart Home Assistant. No other state remains.
+3. Restart Home Assistant.
+   No other state remains.
 
 ## Troubleshooting
 
-- `Invalid handler specified` / flow fails to load: the folder `custom_components/threadsense` is missing `manifest.json` or `config_flow.py`, or a stale `__pycache__` from an older version is present. Delete `__pycache__` directories and restart.
-- Entities stay `unavailable`/`unknown`: expected for the OTBR source (`source_unavailable`), for rooms without measured links, and until an empty baseline is captured. Unknown is a valid state, not a bug.
+- `Invalid handler specified` / flow fails to load: the folder `custom_components/threadsense` is missing `manifest.json` or `config_flow.py`, or a stale `__pycache__` from an older version is present.
+  Delete `__pycache__` directories and restart.
+- Entities stay `unavailable`/`unknown`: expected for the OTBR source (`source_unavailable`), for rooms without measured links, and until an empty baseline is captured.
+  Unknown is a valid state, not a bug.
 - After editing options nothing changes: options reload the entry automatically; check **Settings → Devices & services → ThreadSense** for reload errors.
 
 ## Repository checks before shipping a change

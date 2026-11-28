@@ -36,6 +36,10 @@ ThreadSense estimates **whether an area is occupied**, never which person is pre
 - Add deterministic tests for state transitions, gaps, drift, malformed inputs and multi-room cases.
 - For user-requested testing, run targeted tests then the full suite and report commands/results honestly.
 - Update docs and changelog when configuration, entities, persisted data, claims or compatibility changes.
+- Never edit `CHANGELOG.md` directly: add a fragment file in `changelog.d/` (see `changelog.d/README.md`).
+  A workflow folds fragments into the changelog after every push to `main`, so parallel changes never conflict over it.
+- In Markdown docs, write one sentence per line (semantic line breaks).
+  It renders the same, but edits to different sentences no longer conflict.
 - Never invent device capabilities or cite a source for a claim it does not support.
 
 ## Role guides
