@@ -1,0 +1,1 @@
+- The changelog workflow now skips symlinked fragments and keeps the GitHub token off disk while reading them, so a fragment cannot copy another file (such as the checkout's git config) into the published changelog.

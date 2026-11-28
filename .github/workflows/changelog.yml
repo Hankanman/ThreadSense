@@ -49,9 +49,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+          # No token on disk while fragment files are read; it is handed to
+          # the push step only.
+          persist-credentials: false
       - name: Fold fragments into CHANGELOG.md
         run: python3 tools/changelog_fragments.py
       - name: Commit the updated changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ -z "$(git status --porcelain -- CHANGELOG.md changelog.d)" ]; then
             echo "No fragments to fold."
@@ -61,4 +66,4 @@ jobs:
           git config user.email "41898783+github-actions[bot]@users.noreply.github.com"
           git add -A -- CHANGELOG.md changelog.d
           git commit -m "chore(changelog): fold changelog.d fragments"
-          git push
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main
