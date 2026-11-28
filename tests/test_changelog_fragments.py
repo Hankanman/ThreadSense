@@ -54,6 +54,35 @@ def test_missing_unreleased_section_is_created(tmp_path):
         "# Changelog\n\n## Unreleased\n\n- New.\n\n## 0.5.0\n\n- Released.\n")
 
 
+def test_symlinked_fragment_is_refused_and_nothing_changes(tmp_path):
+    import pytest
+
+    secret = tmp_path / "secret.txt"
+    secret.write_text("token=abc\n", encoding="utf-8")
+    log, frag_dir = _setup(tmp_path, {"ok.md": "- Fine.\n"})
+    (frag_dir / "evil.md").symlink_to(secret)
+
+    with pytest.raises(tool.UnsafeFragmentError):
+        tool.assemble(log, frag_dir)
+    assert log.read_text(encoding="utf-8") == CHANGELOG
+    assert (frag_dir / "ok.md").exists()
+
+
+def test_symlinked_fragment_directory_is_refused(tmp_path):
+    import pytest
+
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    (real / "a.md").write_text("- From elsewhere.\n", encoding="utf-8")
+    log = tmp_path / "CHANGELOG.md"
+    log.write_text(CHANGELOG, encoding="utf-8")
+    (tmp_path / "changelog.d").symlink_to(real, target_is_directory=True)
+
+    with pytest.raises(tool.UnsafeFragmentError):
+        tool.assemble(log, tmp_path / "changelog.d")
+    assert log.read_text(encoding="utf-8") == CHANGELOG
+
+
 def test_dry_run_changes_nothing(tmp_path, capsys):
     log, frag_dir = _setup(tmp_path, {"a.md": "- New.\n"})
     tool.assemble(log, frag_dir, dry_run=True)

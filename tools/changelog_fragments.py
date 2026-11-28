@@ -23,12 +23,30 @@ UNRELEASED = "## Unreleased"
 SKIP = {"README.md", ".gitkeep"}
 
 
+class UnsafeFragmentError(ValueError):
+    """A fragment is not a plain file inside the fragment directory."""
+
+
 def fragment_paths(directory: Path) -> list[Path]:
-    """Fragment files, oldest name first (names carry no meaning beyond uniqueness)."""
+    """Fragment files, oldest name first (names carry no meaning beyond uniqueness).
+
+    Symlinks are refused outright: a fragment linking to e.g. ``.git/config``
+    would otherwise copy that file (and any CI credential in it) into the
+    published changelog.
+    """
+    if directory.is_symlink():
+        raise UnsafeFragmentError(f"{directory} is a symlink; refusing to read it")
     if not directory.is_dir():
         return []
-    return sorted(p for p in directory.iterdir()
-                  if p.is_file() and p.suffix == ".md" and p.name not in SKIP)
+    root = directory.resolve()
+    paths = []
+    for p in directory.iterdir():
+        if p.suffix != ".md" or p.name in SKIP:
+            continue
+        if p.is_symlink() or not p.is_file() or p.resolve().parent != root:
+            raise UnsafeFragmentError(f"{p} is not a regular file in {directory}; refusing to read it")
+        paths.append(p)
+    return sorted(paths)
 
 
 def fragment_entry(text: str) -> str:
@@ -87,7 +105,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dir", type=Path, default=ROOT / "changelog.d")
     parser.add_argument("--dry-run", action="store_true", help="print the result, change nothing")
     args = parser.parse_args(argv)
-    used = assemble(args.changelog, args.dir, dry_run=args.dry_run)
+    try:
+        used = assemble(args.changelog, args.dir, dry_run=args.dry_run)
+    except UnsafeFragmentError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
     print(f"{len(used)} fragment(s) folded into {args.changelog.name}", file=sys.stderr)
     return 0
 
