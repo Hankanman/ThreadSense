@@ -14,6 +14,14 @@ MAD_SCALE = 1.4826
 MIN_BASELINE_SAMPLES = 5
 DEVIATION_FEATURE_SCALE = 4.0
 BASELINE_ADMISSION_DEVIATION = 2.0
+# RSSI is reported in whole dB, so a 1 dB wobble is quantisation, not change.
+NOISE_FLOOR_DB = 1.0
+# Short-term spread must exceed 1.5x the baseline spread before it counts,
+# then saturates 3 dB above that. Chosen by synthetic sweep: 0% empty-room
+# false positives at 3-10 links with ±1-2 dB jitter, while a ±6 dB moving
+# perturbation on one link is still caught most of the time.
+CHANGE_NOISE_MULT = 1.5
+CHANGE_FEATURE_SCALE = 3.0
 
 
 def robust_mad(values: Iterable[float]) -> tuple[float | None, float | None]:
@@ -47,7 +55,8 @@ class LinkProcessor:
         if deviation is None or abs(deviation) <= BASELINE_ADMISSION_DEVIATION:
             baseline_values.append(value)
         history.append(sample)
-        features = self._features(history, deviation)
+        baseline_mad = raw_mad if deviation is not None else None
+        features = self._features(history, deviation, baseline_mad)
         quality = self._sample_quality(history)
         b, mad = robust_mad(baseline_values)
         flags = list(sample.quality_flags)
@@ -59,16 +68,29 @@ class LinkProcessor:
                          features, sample.timestamp, tuple(dict.fromkeys(flags)))
 
     @staticmethod
-    def _features(history: deque[SignalSample], deviation: float | None = None) -> float | None:
+    def _features(history: deque[SignalSample], deviation: float | None = None,
+                  baseline_mad: float | None = None) -> float | None:
+        """Bounded 0..1 change feature; heuristic only.
+
+        Variation the link already shows while baselined counts as noise and
+        contributes nothing. Otherwise integer-dB jitter on a quiet link
+        yields a small but non-zero feature on every poll, and the noisy-OR
+        room aggregate turns many such links into a confident ``occupied``.
+        """
         values = [x.rssi_dbm if x.rssi_dbm is not None else float(x.lqi) for x in history]
         change = None
         if len(values) >= 2:
             _, mad = robust_mad(values)
             if mad is not None:
-                # Non-negative bounded signal-change feature (0..1), heuristic only.
-                change = min(1.0, mad / 12.0)
-        deviation_feature = 0.0 if deviation is None else min(
-            1.0, abs(deviation) / DEVIATION_FEATURE_SCALE)
+                # Short-term spread in excess of the baseline's own spread
+                # (floored at the 1 dB RSSI quantisation step).
+                noise = CHANGE_NOISE_MULT * max(baseline_mad or 0.0, NOISE_FLOOR_DB)
+                change = min(1.0, max(0.0, mad - noise) / CHANGE_FEATURE_SCALE)
+        # Deviations small enough to be admitted to the baseline are noise by
+        # the processor's own definition; evidence starts beyond them.
+        deviation_feature = 0.0 if deviation is None else min(1.0, max(
+            0.0, abs(deviation) - BASELINE_ADMISSION_DEVIATION)
+            / (DEVIATION_FEATURE_SCALE - BASELINE_ADMISSION_DEVIATION))
         if change is None and deviation is None:
             return None
         return min(1.0, max(change or 0.0, deviation_feature))
@@ -105,7 +127,9 @@ def infer_shadow_occupancy(room_id: str, links: Iterable[LinkState],
     if not usable:
         return RoomState(room_id, None, "unknown", "unavailable", 0, 0.0, None,
                          ("no_usable_signal_features",))
-    evidence = [min(0.95, max(0.01, (s.feature or 0.0) * s.quality)) for s in usable]
+    # No per-link evidence floor: a floor of 0.01 still adds up across links
+    # (ten quiet links alone gave ~0.1).
+    evidence = [min(0.95, max(0.0, (s.feature or 0.0) * s.quality)) for s in usable]
     probability = 1.0
     for p in evidence:
         probability *= 1.0 - p

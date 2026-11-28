@@ -57,6 +57,41 @@ def test_static_offset_after_baseline_keeps_feature_high():
     assert state.feature is not None and state.feature > 0.8
 
 
+def _quiet_links(processor, n_links, steps, rng, offset=lambda i, k: 0.0):
+    """Synthetic integer-dB RSSI with ±2 dB jitter; returns the last states."""
+    states = []
+    for i in range(steps):
+        states = [processor.add(SignalSample(
+            "test", f"obs:{k}", datetime(2025, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=i),
+            rssi_dbm=float(round(-70 + offset(i, k) + rng.choice(range(-2, 3))))))
+            for k in range(n_links)]
+        yield i, states
+
+
+def test_quiet_links_do_not_add_up_to_occupied():
+    # Many links each showing only quantisation jitter must stay clear; the
+    # noisy-OR aggregate used to saturate (10 links: 100% occupied).
+    import random
+
+    occupied = 0
+    for i, states in _quiet_links(LinkProcessor(), 10, 400, random.Random(1)):
+        if i >= 60:
+            occupied += infer_shadow_occupancy("room", states).label == "occupied"
+    assert occupied == 0
+
+
+def test_step_on_one_link_among_many_quiet_links_is_detected():
+    import random
+
+    def person_on_link_0(i, k):
+        return -6.0 if k == 0 and i >= 300 else 0.0
+
+    labels = [infer_shadow_occupancy("room", states).label
+              for i, states in _quiet_links(LinkProcessor(), 10, 330, random.Random(1),
+                                            person_on_link_0) if i >= 300]
+    assert labels.count("occupied") >= 0.8 * len(labels)
+
+
 def test_occupancy_without_features_is_unknown_not_clear():
     state = infer_shadow_occupancy("room", [])
     assert state.probability is None
