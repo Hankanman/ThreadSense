@@ -1,0 +1,51 @@
+# Self-calibration for Thread-only sensing
+
+## What calibration can and cannot do
+
+Calibration can learn the normal behavior of diagnostic links already present in the Thread network and detect changes that correlate with anonymous room-level movement. It cannot create measurements that devices do not expose, discover physical coordinates from network diagnostics, or prove its own predictions correct.
+
+The current repository contains no live Thread diagnostics collector and no persisted adaptive learner. The parser and model are research components. Do not describe the integration as self-calibrating until the collector, state machine, persistence, rollback and field evaluation are implemented.
+
+## Required information
+
+| Information | Needed for | How to obtain it without new hardware |
+|---|---|---|
+| Fresh, repeated neighbor diagnostic records | Detect link changes | Read only supported attributes/interfaces from existing Thread-capable nodes |
+| Stable pseudonymous observer and neighbor IDs | Compare the same direct link over time | Hash endpoint identifiers locally; redact raw addresses |
+| Timestamps, age and cadence | Reject stale or too-sparse observations | Preserve source timestamps and diagnostic age; measure cadence before enabling sensing |
+| RSSI/LQI/error semantics | Avoid mixing unlike measurements | Store field name, unit, observer and source version; never synthesize missing values |
+| Thread network/topology change indicators | Freeze learning across route or partition changes | Use only diagnostics actually exposed by the active controller/devices |
+| Home Assistant area assignment | Publish an area-level result | Associate existing devices with HA areas; no coordinates are inferred |
+| Known-empty commissioning window | Establish initial baseline | User explicitly starts the window after ensuring the area is empty |
+| Anonymous area checks | Test room sensitivity and leakage | Optional manual labels of empty/present or movement by area; never ask who is present |
+
+Coordinates, room dimensions, exact ceiling height and antenna orientation are not requirements for network-level experiments. Optional placement notes can help explain area ambiguity. Area localization needs links whose measured responses distinguish areas; room names or node area membership alone do not provide that evidence.
+
+## Lifecycle
+
+1. **Capability discovery:** find accessible existing endpoints, supported diagnostic fields, real-value cadence and coverage. Unsupported or inaccessible data remain unavailable.
+2. **Source validation:** verify timestamps, stable direct-link keys, freshness, resets, route changes and sufficient independent observations over time.
+3. **User-declared empty baseline:** collect multiple high-quality empty windows. Exclude stale records, topology changes and anomalous periods. Use robust per-link statistics such as median and MAD, with minimum sample and dispersion checks.
+4. **Anonymous area commissioning:** optionally perform room-by-room presence/movement checks. Estimate only area-level link sensitivity and cross-area leakage. Keep this separate from empty-baseline fitting.
+5. **Shadow evaluation:** compare against held-out manual room labels or sensors already present. The references are not required for ongoing operation, but they are required before claiming a validated detection rate.
+6. **Guarded adaptation:** update only at a bounded rate when the source is fresh, coverage is sufficient, topology is stable and the state is unambiguous. Record why every update was accepted or rejected.
+7. **Rollback and reset:** keep a versioned previous model and topology hash. Offer reset/recommissioning after route, firmware, channel, device or layout changes.
+
+## Preventing self-confirming learning
+
+- Never treat a ThreadSense prediction as ground truth.
+- Never label silence or missing samples as empty.
+- Never use a motion timeout alone to establish that a room is empty; a stationary occupant may not perturb the observed links.
+- During initial calibration, require the user to declare the target area empty. Later automatic adaptation must use conservative evidence and freeze when occupancy is ambiguous.
+- Do not adapt on link age, routing churn, reboot recovery, stale RSSI averages or changes in diagnostic cadence as if they were body movement.
+- Keep the last accepted baseline, model/schema version, topology hash, update time and eligibility reason. Bound update magnitude and support rollback.
+
+## Readiness and failure behavior
+
+Use explicit states such as `source_unavailable`, `insufficient_thread_diagnostics`, `validating_source`, `learning_empty_baseline`, `commissioning_rooms`, `shadow_validation`, `ready_for_experimental_motion`, `drift_detected`, `adaptation_paused` and `needs_recalibration`.
+
+If diagnostics are stale, too sparse, unsupported or topologically unstable, publish `unknown`/unavailable with a reason. Do not silently produce `clear`, use simulator values, or suggest installing more hardware. A network with insufficient existing diagnostics is incompatible with this sensing approach.
+
+## Evaluation before claims
+
+Measure per-area presence precision/recall, false-state events per hour, transition latency, unknown coverage, adjacent-area leakage and stability across days. Include present-but-still periods, pets where relevant, doors, HVAC, route changes, endpoint outages and reboots. Split calibration and held-out evaluation by time. Do not produce activity or person identity classifications.

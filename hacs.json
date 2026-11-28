@@ -1,0 +1,6 @@
+{
+  "name": "ThreadSense RF Shadow Sensing",
+  "render_readme": true,
+  "domains": ["threadsense"],
+  "homeassistant": "2025.1.0"
+}

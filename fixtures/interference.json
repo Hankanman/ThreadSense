@@ -1,0 +1,1 @@
+{"scenario":"interference","source":"simulator","note":"Synthetic outlier event for robustness checks; not measured RF data.","samples":[{"t":0,"link_id":"sim-link-1","rssi_dbm":-62.0},{"t":1,"link_id":"sim-link-1","rssi_dbm":-61.8},{"t":2,"link_id":"sim-link-1","rssi_dbm":-43.0},{"t":3,"link_id":"sim-link-1","rssi_dbm":-62.2}]}

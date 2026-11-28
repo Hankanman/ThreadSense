@@ -1,0 +1,1 @@
+{"scenario":"movement","source":"simulator","note":"Synthetic RSSI-like values for algorithm development only; not measured RF data.","samples":[{"t":0,"link_id":"sim-link-1","rssi_dbm":-62.1},{"t":1,"link_id":"sim-link-1","rssi_dbm":-55.8},{"t":2,"link_id":"sim-link-1","rssi_dbm":-61.7},{"t":3,"link_id":"sim-link-1","rssi_dbm":-56.2}]}

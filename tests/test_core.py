@@ -1,0 +1,74 @@
+from datetime import datetime, timezone, timedelta
+
+import pytest
+
+from collectors.simulator import generate_scenario
+from models.samples import LinkState, SignalSample
+from processing.algorithm import LinkProcessor, aggregate_links, infer_shadow_occupancy, robust_mad
+
+
+def sample(value, i=0, flags=()):
+    return SignalSample("test", "link-a", datetime(2025, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=i),
+                        rssi_dbm=value, quality_flags=flags)
+
+
+def test_signal_sample_requires_real_value_and_aware_time():
+    with pytest.raises(ValueError):
+        SignalSample("s", "l", datetime.now(timezone.utc))
+    with pytest.raises(ValueError):
+        SignalSample("s", "l", datetime(2025, 1, 1), rssi_dbm=-50)
+
+
+def test_robust_mad_handles_empty_and_outlier():
+    assert robust_mad([]) == (None, None)
+    center, mad = robust_mad([-60, -61, -59, -60, -100])
+    assert center == -60
+    assert mad == 1
+
+
+def test_baseline_learns_then_rejects_large_outlier():
+    processor = LinkProcessor()
+    states = [processor.add(sample(-60 + (i % 2), i)) for i in range(8)]
+    assert "baseline_learning" in states[0].flags
+    outlier = processor.add(sample(-90, 9))
+    assert outlier.normalized_deviation is not None
+    assert outlier.normalized_deviation < -10
+    assert outlier.baseline > -70
+
+
+def test_data_quality_flags_reduce_quality():
+    processor = LinkProcessor()
+    for i in range(5):
+        state = processor.add(sample(-60, i, flags=("stale",) if i else ()))
+    assert state.quality == pytest.approx(0.2)
+    assert "low_data_quality" in state.flags
+
+
+def test_occupancy_without_features_is_unknown_not_clear():
+    state = infer_shadow_occupancy("room", [])
+    assert state.probability is None
+    assert state.label == "unknown"
+
+
+def test_occupancy_aggregates_links_and_bounds_probability():
+    now = datetime.now(timezone.utc)
+    states = [LinkState(f"l{i}", 8, -60, 1, -65, -3, 0.9, 0.7, now) for i in range(2)]
+    room = aggregate_links(states, {"l0": "living", "l1": "living"})["living"]
+    assert 0 <= room.probability <= 1
+    assert room.label == "occupied"
+    assert room.link_count == 2
+    assert room.confidence == "heuristic"
+
+
+@pytest.mark.parametrize("scenario", ["empty", "static_presence", "movement", "interference", "drift"])
+def test_simulator_scenarios_are_deterministic_and_marked(scenario):
+    first = generate_scenario(scenario, count=12, seed=2)
+    second = generate_scenario(scenario, count=12, seed=2)
+    assert first == second
+    assert len(first) == 12
+    assert all(x.metadata["simulated"] for x in first)
+
+
+def test_simulator_rejects_unknown_scenario():
+    with pytest.raises(ValueError):
+        generate_scenario("made_up")

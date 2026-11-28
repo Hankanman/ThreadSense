@@ -1,0 +1,49 @@
+from datetime import datetime, timezone
+
+from collectors.thread_diagnostics import diagnostic_capability_summary, parse_neighbor_table
+
+
+def test_parser_keeps_real_diagnostic_fields_and_pseudonymizes_neighbor():
+    rows = [{
+        "ExtAddress": "0011223344556677",
+        "AverageRssi": -70,
+        "LastRssi": -64,
+        "LQI": 180,
+        "Age": 4,
+        "FrameErrorRate": 0.02,
+        "LinkFrameCounter": 50,
+    }]
+    samples = parse_neighbor_table("observer", rows,
+                                   timestamp=datetime(2025, 1, 1, tzinfo=timezone.utc))
+    assert len(samples) == 1
+    sample = samples[0]
+    assert sample.rssi_dbm == -64
+    assert sample.lqi == 180
+    assert sample.link_id.startswith("observer:")
+    assert "0011223344556677" not in sample.link_id
+    assert sample.metadata["average_rssi_dbm"] == -70
+    assert "stale" not in sample.quality_flags
+
+
+def test_parser_skips_rows_without_actual_signal_and_marks_old_data_stale():
+    rows = [
+        {"ExtAddress": "no-signal"},
+        {"ExtAddress": "old", "AverageRssi": -80, "Age": 121},
+    ]
+    samples = parse_neighbor_table("observer", rows,
+                                   timestamp=datetime(2025, 1, 1, tzinfo=timezone.utc))
+    assert len(samples) == 1
+    assert samples[0].rssi_dbm == -80
+    assert "stale" in samples[0].quality_flags
+
+
+def test_coverage_summary_does_not_claim_sensing_readiness_from_counts():
+    summary = diagnostic_capability_summary([
+        {"NeighborTable": [{"LastRssi": -60}, {"AverageRssi": -70}]},
+        {"NeighborTable": [{"LQI": 100}]},
+    ])
+    assert summary == {
+        "nodes_with_neighbor_diagnostics": 2,
+        "measured_direct_links": 2,
+        "has_any_measured_diagnostics": True,
+    }
