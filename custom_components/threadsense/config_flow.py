@@ -1,6 +1,7 @@
 """UI setup for ThreadSense."""
 from __future__ import annotations
 
+import ipaddress
 import re
 
 import voluptuous as vol
@@ -39,10 +40,34 @@ def discovered_feed_url(host, port, raw_path) -> str | None:
     path = raw_path if (isinstance(raw_path, str) and _SAFE_FEED_PATH.fullmatch(raw_path)
                         and "//" not in raw_path) else DEFAULT_FEED_PATH
     host = str(host or "").rstrip(".").strip("[]")
+    if not _acceptable_feed_host(host):
+        return None
     try:
-        return str(URL.build(scheme="http", host=host, port=int(port), path=path))
+        port = int(port)
     except (TypeError, ValueError):
         return None
+    if not 1 <= port <= 65535:
+        return None
+    try:
+        return str(URL.build(scheme="http", host=host, port=port, path=path))
+    except (TypeError, ValueError):
+        return None
+
+
+def _acceptable_feed_host(host: str) -> bool:
+    """mDNS hostname (``*.local``) or a LAN IP; never loopback/metadata/multicast.
+
+    IPv6 link-local (``fe80::``) stays allowed: it is normal for mDNS peers.
+    """
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host.lower().endswith(".local") and len(host) > len(".local")
+    if ip.is_loopback or ip.is_unspecified or ip.is_multicast or ip.is_reserved:
+        return False
+    if ip.version == 4 and ip.is_link_local:  # 169.254.0.0/16, incl. cloud metadata
+        return False
+    return True
 
 _LINK_ROOMS_HINT = (
     "Optional room-wise setup: one assignment per line. Left side may be a "
@@ -110,7 +135,9 @@ class ThreadSenseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             elif source == MATTER_SOURCE and not self.hass.config_entries.async_loaded_entries("matter"):
                 errors["base"] = "matter_not_loaded"
             if not errors:
-                await self.async_set_unique_id("threadsense_default")
+                # A pending discovery card holds the same unique id; a user
+                # submission must win over it, not abort as "in progress".
+                await self.async_set_unique_id("threadsense_default", raise_on_progress=False)
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(title=user_input[CONF_NAME], data=user_input)
         schema = vol.Schema({

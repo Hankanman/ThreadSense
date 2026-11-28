@@ -237,6 +237,35 @@ def test_discovered_feed_url_accepts_safe_paths_bytes_and_ipv6():
     assert discovered_feed_url("otbr.local.", 8080, None) == "http://otbr.local:8080/feed.json"
     assert discovered_feed_url("fe80::1", 8080, "/feed.json") == "http://[fe80::1]:8080/feed.json"
     assert discovered_feed_url("otbr.local.", "not-a-port", "/feed.json") is None
+    assert discovered_feed_url("192.168.1.20", 8080, "/feed.json") == "http://192.168.1.20:8080/feed.json"
+
+
+def test_discovered_feed_url_rejects_unsafe_hosts_and_ports():
+    from custom_components.threadsense.config_flow import discovered_feed_url
+
+    for host in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "169.254.169.254",
+                 "224.0.0.251", "evil.example.com", ".local", ""):
+        assert discovered_feed_url(host, 8080, "/feed.json") is None, host
+    for port in (0, 70000, -1):
+        assert discovered_feed_url("otbr.local", port, "/feed.json") is None, port
+
+
+async def test_manual_setup_wins_over_a_pending_discovery():
+    aborted = []
+    flow = ThreadSenseConfigFlow()
+    flow.hass = SimpleNamespace(config_entries=SimpleNamespace(
+        async_entries=lambda domain: [],
+        async_entry_for_domain_unique_id=lambda domain, unique_id: None,
+        # A discovery flow with the same unique id is already in progress.
+        flow=SimpleNamespace(
+            async_progress_by_handler=lambda *a, **k: [
+                {"flow_id": "other", "context": {"unique_id": "threadsense_default"}}],
+            async_abort=aborted.append),
+    ))
+    flow.handler, flow.flow_id, flow.context = "threadsense", "flow-test", {}
+    # Previously this raised AbortFlow("already_in_progress").
+    created = await flow.async_step_user({"name": "ThreadSense", "source": "simulator"})
+    assert created["type"] is FlowResultType.CREATE_ENTRY
 
 
 class _FakeStore:
