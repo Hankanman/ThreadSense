@@ -332,12 +332,22 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
         try:
             session = async_get_clientsession(self.hass)
             # No redirects: the feed is the URL the user configured, nothing else.
-            async with session.get(url, timeout=FEED_TIMEOUT, allow_redirects=False) as response:
+            # Uncompressed only: aiohttp inflates gzip/deflate per network
+            # chunk, so a small compressed chunk could expand far past the cap
+            # before the size check below ever sees it.
+            async with session.get(url, timeout=FEED_TIMEOUT, allow_redirects=False,
+                                   headers={"Accept-Encoding": "identity"}) as response:
                 response.raise_for_status()
                 if response.status != 200:
                     raise aiohttp.ClientResponseError(
                         response.request_info, (), status=response.status,
                         message="feed did not answer 200 (redirects are not followed)")
+                encoding = (response.headers.get("Content-Encoding") or "identity").lower()
+                if encoding != "identity" or (response.content_length or 0) > MAX_FEED_BYTES:
+                    self._note_poll_link_ids(())
+                    return self._unavailable(
+                        f"Diagnostics feed must be uncompressed and at most "
+                        f"{MAX_FEED_BYTES // 1024} KiB", source=FEED_SOURCE)
                 # Accumulate to EOF but stop as soon as the cap is passed, so a
                 # broken or hostile endpoint cannot exhaust HA's memory.
                 # (A single read(n) may legally return fewer bytes than are
@@ -361,11 +371,18 @@ class ThreadSenseCoordinator(DataUpdateCoordinator):
             self._note_poll_link_ids(())
             return self._unavailable("Feed contained no measured neighbor diagnostics",
                                      source=FEED_SOURCE, status="insufficient_thread_diagnostics")
-        if len({sample.link_id for sample in samples}) > MAX_FEED_LINKS:
+        if len(samples) > MAX_FEED_LINKS:
             # Far beyond any real home mesh; refuse rather than track it.
             self._note_poll_link_ids(())
-            return self._unavailable(f"Diagnostics feed lists more than {MAX_FEED_LINKS} links",
+            return self._unavailable(f"Diagnostics feed lists more than {MAX_FEED_LINKS} rows",
                                      source=FEED_SOURCE)
+        # One sample per link per poll: a duplicated row is not a second measurement.
+        unique, seen = [], set()
+        for sample in samples:
+            if sample.link_id not in seen:
+                seen.add(sample.link_id)
+                unique.append(sample)
+        samples = unique
         for sample in samples:
             state = self.processor.add(sample)
             self.links[state.link_id] = state

@@ -32,8 +32,10 @@ class _FakeContent:
 
 
 class _FakeResponse:
-    def __init__(self, body: bytes, status=200, chunk=7):
+    def __init__(self, body: bytes, status=200, chunk=7, headers=None, content_length=None):
         self.status = status
+        self.headers = dict(headers or {})
+        self.content_length = content_length
         self.request_info = SimpleNamespace(real_url="http://feed.local/feed.json")
         self.content = _FakeContent(body, chunk)
 
@@ -52,8 +54,8 @@ def _feed_coordinator(tmp_path, monkeypatch, responses):
     queue = list(responses) if isinstance(responses, list) else [responses]
     calls = []
 
-    def get(url, timeout=None, allow_redirects=True):
-        calls.append(allow_redirects)
+    def get(url, timeout=None, allow_redirects=True, headers=None):
+        calls.append((allow_redirects, (headers or {}).get("Accept-Encoding")))
         item = queue.pop(0) if len(queue) > 1 else queue[0]
         return item if isinstance(item, _FakeResponse) else _FakeResponse(item)
 
@@ -75,7 +77,26 @@ async def test_feed_split_across_many_chunks_is_read_whole(tmp_path, monkeypatch
     data = await coordinator._async_update_data()
     assert data["status"] == "measured"
     assert len(data["links"]) == 3
-    assert calls == [False]  # redirects are never followed
+    assert calls == [(False, "identity")]  # no redirects, no compression
+
+
+async def test_compressed_or_declared_oversize_feed_is_refused_before_reading(tmp_path, monkeypatch):
+    body = json.dumps(_feed(1)).encode()
+    for response in (_FakeResponse(body, headers={"Content-Encoding": "gzip"}),
+                     _FakeResponse(body, content_length=MAX_FEED_BYTES + 1)):
+        coordinator, _ = _feed_coordinator(tmp_path, monkeypatch, response)
+        data = await coordinator._async_update_data()
+        assert data["status"] == "source_unavailable"
+        assert response.content.bytes_read == 0
+
+
+async def test_duplicate_rows_count_as_one_measurement(tmp_path, monkeypatch):
+    row = {"ExtAddress": "aa", "LastRssi": -60, "AverageRssi": -61, "LQI": 3, "Age": 2}
+    body = json.dumps([{"ObserverId": "node-1", "NeighborTable": [row, dict(row, LastRssi=-70)]}]).encode()
+    coordinator, _ = _feed_coordinator(tmp_path, monkeypatch, body)
+    data = await coordinator._async_update_data()
+    (link,) = data["links"].values()
+    assert link.sample_count == 1 and link.latest_value == -60
 
 
 async def test_oversized_feed_stops_reading_at_the_cap(tmp_path, monkeypatch):
